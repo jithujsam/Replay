@@ -1,0 +1,6 @@
+{
+  "name": "Replay",
+  "description": "Personal Spotify listening analytics, rankings, history timeline, and Wrapped story studio — private and local-first.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

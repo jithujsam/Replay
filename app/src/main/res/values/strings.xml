@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Replay</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_discover">Discover</string>
+    <string name="nav_history">History</string>
+    <string name="nav_wrapped">Wrapped</string>
+    <string name="nav_settings">Settings</string>
+    <string name="demo_mode_badge">DEMO DATA</string>
+    <string name="demo_mode_notice">Sample dataset active — completely isolated from your real Spotify records.</string>
+    <string name="spotify_disclaimer">REPLAY is an independent personal analytics app and is not affiliated with or endorsed by Spotify.</string>
+    <string name="qualified_play_explanation">Qualified plays use REPLAY’s configurable duration threshold (default 30s) and are not necessarily identical to Spotify’s official stream-counting rules.</string>
+    <string name="api_estimate_notice">Spotify’s Recently Played endpoint returns up to 50 recent items and track length only—not actual milliseconds listened. REPLAY clearly labels these durations as estimated.</string>
+</resources>
