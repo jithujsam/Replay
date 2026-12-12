@@ -33,8 +33,8 @@ class SpotifyPkceAuthService(
     companion object {
         const val AUTHORIZE_ENDPOINT = "https://accounts.spotify.com/authorize"
         const val TOKEN_ENDPOINT = "https://accounts.spotify.com/api/token"
-        // Least-privilege scopes: current user profile + recently played tracks only.
-        const val SCOPES = "user-read-private user-read-recently-played"
+        // Least-privilege read scopes: profile, recently played, live currently playing, and historical top snapshots.
+        const val SCOPES = "user-read-private user-read-recently-played user-read-currently-playing user-top-read"
 
         fun generateCodeVerifier(): String {
             val bytes = ByteArray(64)

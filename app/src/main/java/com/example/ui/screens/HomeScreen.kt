@@ -45,8 +45,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.analytics.ArtistRanking
 import com.example.analytics.MonthlyDashboardStats
+import com.example.analytics.TodayListeningStats
 import com.example.analytics.TrackRanking
 import com.example.data.model.AppPreferences
+import com.example.services.AiInsightMode
+import com.example.services.CurrentlyPlayingState
 import com.example.ui.components.AlbumArtThumb
 import com.example.ui.components.ConfidencePill
 import com.example.ui.components.DailyMinutesBarChart
@@ -59,6 +62,8 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.HourlyDistributionChart
 import com.example.ui.components.MonthSelectorBar
 import com.example.ui.components.MonthlyActivityHeatmap
+import com.example.ui.components.NowPlayingAndTodaySection
+import com.example.ui.components.OpenRouterAiInsightsCard
 import com.example.ui.components.WeekdayWeekendChart
 import com.example.ui.components.WeeklyTrendsLineChart
 import com.example.ui.theme.CobaltPulse
@@ -66,6 +71,7 @@ import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ReplayAccents
 import com.example.ui.theme.SolarTangerine
+import com.example.viewmodel.AiInsightUiState
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
@@ -74,11 +80,18 @@ private val shortDayFmt = DateTimeFormatter.ofPattern("MMM d")
 @Composable
 fun HomeScreen(
     stats: MonthlyDashboardStats,
+    today: TodayListeningStats,
+    currentlyPlaying: CurrentlyPlayingState?,
+    isRefreshingNowPlaying: Boolean,
+    aiInsightState: AiInsightUiState,
     preferences: AppPreferences,
     isSyncing: Boolean,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSyncSpotify: () -> Unit,
+    onRefreshNowPlaying: () -> Unit,
+    onGenerateAiInsight: (AiInsightMode) -> Unit,
+    onAskAiQuestion: (String) -> Unit,
     onSongClick: (String) -> Unit,
     onExitDemoMode: () -> Unit,
     onEnableDemoMode: () -> Unit,
@@ -164,6 +177,20 @@ fun HomeScreen(
             item {
                 DemoModeBanner(onSwitchToReal = onExitDemoMode)
             }
+        }
+
+        // Live Now Playing & Today's Listening
+        item {
+            NowPlayingAndTodaySection(
+                currentlyPlaying = currentlyPlaying,
+                isRefreshingNowPlaying = isRefreshingNowPlaying,
+                isSpotifyConnected = preferences.isSpotifyConnected,
+                isDemoMode = preferences.isDemoMode,
+                today = today,
+                onRefreshNowPlaying = onRefreshNowPlaying,
+                onOpenSettings = onOpenSettings,
+                onSongClick = onSongClick
+            )
         }
 
         item {
@@ -337,6 +364,15 @@ fun HomeScreen(
         }
         item {
             TopFiveArtistsCard(artists = stats.topFiveArtists)
+        }
+
+        // OpenRouter AI Music Critic (openai/gpt-5-nano)
+        item {
+            OpenRouterAiInsightsCard(
+                state = aiInsightState,
+                onGeneratePreset = onGenerateAiInsight,
+                onAskCustomQuestion = onAskAiQuestion
+            )
         }
 
         // 6 Visual Charts

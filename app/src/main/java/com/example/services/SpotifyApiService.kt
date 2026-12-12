@@ -29,6 +29,34 @@ data class SpotifySyncResult(
     val note: String
 )
 
+data class CurrentlyPlayingState(
+    val isPlaying: Boolean,
+    val trackName: String,
+    val artistName: String,
+    val albumName: String,
+    val albumArtUrl: String?,
+    val spotifyTrackUri: String?,
+    val progressMs: Long,
+    val durationMs: Long,
+    val fetchedAtMs: Long,
+    val isDemo: Boolean = false
+)
+
+data class SpotifyTopEntry(
+    val rank: Int,
+    val name: String,
+    val subtitle: String,
+    val imageUrl: String?
+)
+
+data class SpotifyHistoricalTopSnapshot(
+    val timeRange: String, // short_term, medium_term, long_term
+    val label: String,
+    val topTracks: List<SpotifyTopEntry>,
+    val topArtists: List<SpotifyTopEntry>,
+    val fetchedAtMs: Long
+)
+
 /**
  * Spotify Web API client implementing:
  * - Current user profile (/v1/me)
@@ -191,7 +219,116 @@ class SpotifyApiService(
         )
     }
 
-    private suspend fun executeAuthorizedGet(url: String): Result<String> {
+    suspend fun fetchCurrentlyPlaying(): Result<CurrentlyPlayingState?> = withContext(Dispatchers.IO) {
+        val prefs = preferencesStore.current()
+        if (!prefs.isSpotifyConnected) {
+            return@withContext Result.success(null)
+        }
+        executeAuthorizedGet("$API_BASE/me/player/currently-playing", allowNoContent = true).mapCatching { body ->
+            if (body.isBlank()) return@mapCatching null
+            val json = JSONObject(body)
+            val item = json.optJSONObject("item") ?: return@mapCatching null
+            val trackName = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapCatching null
+            val isPlaying = json.optBoolean("is_playing", false)
+            val progressMs = json.optLong("progress_ms", 0L).coerceAtLeast(0L)
+            val durationMs = item.optLong("duration_ms", 0L).coerceAtLeast(0L)
+            val uri = item.optString("uri").takeIf { it.isNotBlank() }
+
+            val artistsArray = item.optJSONArray("artists")
+            val artistName = buildString {
+                if (artistsArray != null) {
+                    for (i in 0 until artistsArray.length()) {
+                        val n = artistsArray.optJSONObject(i)?.optString("name").orEmpty()
+                        if (n.isNotBlank()) {
+                            if (isNotEmpty()) append(", ")
+                            append(n)
+                        }
+                    }
+                }
+            }.ifBlank { "Unknown Artist" }
+
+            val albumObj = item.optJSONObject("album")
+            val albumName = albumObj?.optString("name").orEmpty()
+            val images = albumObj?.optJSONArray("images")
+            val artUrl = if (images != null && images.length() > 0) {
+                images.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+            } else null
+
+            CurrentlyPlayingState(
+                isPlaying = isPlaying,
+                trackName = trackName,
+                artistName = artistName,
+                albumName = albumName,
+                albumArtUrl = artUrl,
+                spotifyTrackUri = uri,
+                progressMs = progressMs,
+                durationMs = durationMs,
+                fetchedAtMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    suspend fun fetchHistoricalTopSnapshot(timeRange: String): Result<SpotifyHistoricalTopSnapshot> =
+        withContext(Dispatchers.IO) {
+            val prefs = preferencesStore.current()
+            if (!prefs.isSpotifyConnected) {
+                return@withContext Result.failure(IllegalStateException("Connect Spotify first to fetch Spotify Top snapshots."))
+            }
+            val label = when (timeRange) {
+                "short_term" -> "Last 4 Weeks"
+                "medium_term" -> "Last 6 Months"
+                else -> "Long-Term (All-Time)"
+            }
+            val tracksRes = executeAuthorizedGet("$API_BASE/me/top/tracks?time_range=$timeRange&limit=10")
+            if (tracksRes.isFailure) return@withContext Result.failure(tracksRes.exceptionOrNull()!!)
+
+            val artistsRes = executeAuthorizedGet("$API_BASE/me/top/artists?time_range=$timeRange&limit=10")
+            if (artistsRes.isFailure) return@withContext Result.failure(artistsRes.exceptionOrNull()!!)
+
+            runCatching {
+                val tracksItems = JSONObject(tracksRes.getOrThrow()).optJSONArray("items")
+                val topTracks = mutableListOf<SpotifyTopEntry>()
+                if (tracksItems != null) {
+                    for (i in 0 until tracksItems.length()) {
+                        val t = tracksItems.optJSONObject(i) ?: continue
+                        val name = t.optString("name").ifBlank { continue }
+                        val artistsArr = t.optJSONArray("artists")
+                        val artist = artistsArr?.optJSONObject(0)?.optString("name").orEmpty()
+                        val art = t.optJSONObject("album")?.optJSONArray("images")
+                            ?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+                        topTracks.add(SpotifyTopEntry(i + 1, name, artist, art))
+                    }
+                }
+
+                val artistsItems = JSONObject(artistsRes.getOrThrow()).optJSONArray("items")
+                val topArtists = mutableListOf<SpotifyTopEntry>()
+                if (artistsItems != null) {
+                    for (i in 0 until artistsItems.length()) {
+                        val a = artistsItems.optJSONObject(i) ?: continue
+                        val name = a.optString("name").ifBlank { continue }
+                        val genresArr = a.optJSONArray("genres")
+                        val genre = if (genresArr != null && genresArr.length() > 0) {
+                            genresArr.optString(0)
+                        } else "Spotify Top Artist"
+                        val img = a.optJSONArray("images")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+                        topArtists.add(SpotifyTopEntry(i + 1, name, genre, img))
+                    }
+                }
+
+                SpotifyHistoricalTopSnapshot(
+                    timeRange = timeRange,
+                    label = label,
+                    topTracks = topTracks,
+                    topArtists = topArtists,
+                    fetchedAtMs = System.currentTimeMillis()
+                )
+            }
+        }
+
+    private suspend fun executeAuthorizedGet(
+        url: String,
+        allowNoContent: Boolean = false
+    ): Result<String> {
         var attempt = 0
         var forceRefresh = false
         var lastError: Throwable = IllegalStateException("Spotify API request failed.")
@@ -214,10 +351,16 @@ class SpotifyApiService(
                 httpClient.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     when {
+                        allowNoContent && response.code == 204 -> return Result.success("")
                         response.isSuccessful -> return Result.success(body)
                         response.code == 401 -> {
                             forceRefresh = true
                             lastError = IllegalStateException("Spotify access token expired (401).")
+                        }
+                        response.code == 403 -> {
+                            return Result.failure(
+                                IllegalStateException("Spotify permission missing (403). Reconnect Spotify in Settings to grant the new playback/top-history permissions.")
+                            )
                         }
                         response.code == 429 -> {
                             val retryAfterSec = response.header("Retry-After")?.toLongOrNull() ?: 2L

@@ -264,4 +264,30 @@ class ReplayAnalyticsAndImportTest {
         assertEquals(9, yearlyDeck.awards.size)
         assertNotNull(monthlyDeck.awards.find { it.id == "late_night_companion" })
     }
+
+    @Test
+    fun todayListening_filtersOnlyCurrentLocalDayAndComputesTopTrack() {
+        val utc = ZoneId.of("UTC")
+        val events = listOf(
+            makeEvent(isoUtc = "2026-12-11T23:55:00Z", track = "Yesterday Track", uri = "u_y", msPlayed = 180_000L),
+            makeEvent(isoUtc = "2026-12-12T08:15:00Z", track = "Morning Anthem", artist = "Solstice Radio", uri = "u_m", msPlayed = 200_000L),
+            makeEvent(isoUtc = "2026-12-12T12:30:00Z", track = "Morning Anthem", artist = "Solstice Radio", uri = "u_m", msPlayed = 220_000L),
+            makeEvent(isoUtc = "2026-12-12T18:00:00Z", track = "Evening Echo", artist = "Nadia K", uri = "u_e", msPlayed = 15_000L)
+        )
+
+        val today = ReplayAnalyticsEngine.computeTodayListening(
+            allEvents = events,
+            thresholdMs = 30_000L,
+            zoneId = utc,
+            today = LocalDate.of(2026, 12, 12)
+        )
+
+        assertEquals(3, today.playCount)
+        assertEquals(2, today.qualifiedPlays)
+        assertEquals(2, today.uniqueTracks)
+        assertEquals(2, today.uniqueArtists)
+        assertEquals("Morning Anthem", today.topTrackName)
+        assertEquals("Solstice Radio", today.topArtistName)
+    }
 }
+

@@ -173,7 +173,7 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Uses Authorization Code with PKCE (S256). No client secret is ever stored. Scopes: user-read-private, user-read-recently-played.",
+                    text = "Uses Authorization Code with PKCE (S256). No client secret is ever stored. Scopes: profile, recently played, currently playing, and historical top tracks/artists. If already connected, tap Reconnect once to grant live playback & top-history access.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

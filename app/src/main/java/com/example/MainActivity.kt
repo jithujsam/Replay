@@ -193,6 +193,12 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
     val currentRoute = navBackStackEntry?.destination?.route ?: ReplayRoutes.HOME
 
     val monthlyDashboard by viewModel.monthlyDashboard.collectAsStateWithLifecycle()
+    val todayListening by viewModel.todayListening.collectAsStateWithLifecycle()
+    val currentlyPlaying by viewModel.currentlyPlaying.collectAsStateWithLifecycle()
+    val isRefreshingNowPlaying by viewModel.isRefreshingNowPlaying.collectAsStateWithLifecycle()
+    val historicalTopSnapshot by viewModel.historicalTopSnapshot.collectAsStateWithLifecycle()
+    val isLoadingHistoricalTop by viewModel.isLoadingHistoricalTop.collectAsStateWithLifecycle()
+    val aiInsightState by viewModel.aiInsightState.collectAsStateWithLifecycle()
     val discoverState by viewModel.discoverState.collectAsStateWithLifecycle()
     val historyState by viewModel.historyState.collectAsStateWithLifecycle()
     val monthlyWrapped by viewModel.monthlyWrapped.collectAsStateWithLifecycle()
@@ -203,6 +209,12 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
     val lastSyncResult by viewModel.lastSyncResult.collectAsStateWithLifecycle()
     val realEventsCount by viewModel.realEventsCount.collectAsStateWithLifecycle()
     val activeSourceSummary by viewModel.allActiveEventsSummary.collectAsStateWithLifecycle()
+
+    LaunchedEffect(preferences.isSpotifyConnected, preferences.isDemoMode) {
+        if (preferences.isSpotifyConnected && !preferences.isDemoMode) {
+            viewModel.refreshCurrentlyPlaying()
+        }
+    }
 
     val navigateToTab: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -311,11 +323,18 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
                         composable(ReplayRoutes.HOME) {
                             HomeScreen(
                                 stats = monthlyDashboard,
+                                today = todayListening,
+                                currentlyPlaying = currentlyPlaying,
+                                isRefreshingNowPlaying = isRefreshingNowPlaying,
+                                aiInsightState = aiInsightState,
                                 preferences = preferences,
                                 isSyncing = isSyncing,
                                 onPreviousMonth = viewModel::previousMonth,
                                 onNextMonth = viewModel::nextMonth,
                                 onSyncSpotify = viewModel::syncSpotifyNow,
+                                onRefreshNowPlaying = viewModel::refreshCurrentlyPlaying,
+                                onGenerateAiInsight = { mode -> viewModel.generateAiInsight(mode) },
+                                onAskAiQuestion = { q -> viewModel.generateAiInsight(com.example.services.AiInsightMode.LINER_NOTES, q) },
                                 onSongClick = { trackKey ->
                                     navController.navigate(ReplayRoutes.songDetail(trackKey))
                                 },
@@ -330,8 +349,14 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
                             DiscoverScreen(
                                 state = discoverState,
                                 preferences = preferences,
+                                historicalTopSnapshot = historicalTopSnapshot,
+                                isLoadingHistoricalTop = isLoadingHistoricalTop,
+                                aiInsightState = aiInsightState,
                                 onPreviousMonth = viewModel::previousMonth,
                                 onNextMonth = viewModel::nextMonth,
+                                onFetchSpotifyHistoricalTop = viewModel::fetchSpotifyHistoricalTop,
+                                onGenerateAiInsight = { mode -> viewModel.generateAiInsight(mode) },
+                                onAskAiQuestion = { q -> viewModel.generateAiInsight(com.example.services.AiInsightMode.LINER_NOTES, q) },
                                 onSongClick = { trackKey ->
                                     navController.navigate(ReplayRoutes.songDetail(trackKey))
                                 },

@@ -44,6 +44,8 @@ import com.example.analytics.DiscoveryReport
 import com.example.analytics.ListeningIntelligenceReport
 import com.example.analytics.TrackRanking
 import com.example.data.model.AppPreferences
+import com.example.services.AiInsightMode
+import com.example.services.SpotifyHistoricalTopSnapshot
 import com.example.ui.components.AlbumArtThumb
 import com.example.ui.components.ConfidencePill
 import com.example.ui.components.DemoModeBanner
@@ -53,12 +55,14 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.HourlyDistributionChart
 import com.example.ui.components.MiniBarTrendChart
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.OpenRouterAiInsightsCard
 import com.example.ui.components.WeekdayWeekendChart
 import com.example.ui.theme.CobaltPulse
 import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ReplayAccents
 import com.example.ui.theme.SolarTangerine
+import com.example.viewmodel.AiInsightUiState
 import com.example.viewmodel.DiscoverUiState
 import java.time.Instant
 import java.time.ZoneId
@@ -72,8 +76,14 @@ private val monthOnlyFmt = DateTimeFormatter.ofPattern("MMM yy")
 fun DiscoverScreen(
     state: DiscoverUiState,
     preferences: AppPreferences,
+    historicalTopSnapshot: SpotifyHistoricalTopSnapshot?,
+    isLoadingHistoricalTop: Boolean,
+    aiInsightState: AiInsightUiState,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    onFetchSpotifyHistoricalTop: (String) -> Unit,
+    onGenerateAiInsight: (AiInsightMode) -> Unit,
+    onAskAiQuestion: (String) -> Unit,
     onSongClick: (String) -> Unit,
     onExitDemoMode: () -> Unit,
     onEnableDemoMode: () -> Unit,
@@ -233,7 +243,16 @@ fun DiscoverScreen(
             }
 
             3 -> {
-                // Discoveries
+                // Discoveries + Spotify Historical Top Snapshots
+                item {
+                    SpotifyHistoricalTopCard(
+                        isConnected = preferences.isSpotifyConnected,
+                        snapshot = historicalTopSnapshot,
+                        isLoading = isLoadingHistoricalTop,
+                        onFetchRange = onFetchSpotifyHistoricalTop,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
                 item {
                     DiscoverySectionContent(
                         report = state.discoveries,
@@ -243,7 +262,14 @@ fun DiscoverScreen(
             }
 
             4 -> {
-                // Listening Intelligence (Behaviour + Identity + Trends)
+                // Listening Intelligence (AI + Behaviour + Identity + Trends)
+                item {
+                    OpenRouterAiInsightsCard(
+                        state = aiInsightState,
+                        onGeneratePreset = onGenerateAiInsight,
+                        onAskCustomQuestion = onAskAiQuestion
+                    )
+                }
                 item {
                     ListeningIntelligenceSection(
                         report = state.intelligence,
@@ -838,3 +864,167 @@ private fun TimeOfDayCard(report: ListeningIntelligenceReport) {
         }
     }
 }
+
+@Composable
+private fun SpotifyHistoricalTopCard(
+    isConnected: Boolean,
+    snapshot: SpotifyHistoricalTopSnapshot?,
+    isLoading: Boolean,
+    onFetchRange: (String) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("spotify_historical_top_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, CobaltPulse.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SPOTIFY API HISTORICAL SNAPSHOTS",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CobaltPulse
+                    )
+                    Text(
+                        text = "Top Tracks & Artists by Era",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                ConfidencePill(text = "SPOTIFY API", color = CobaltPulse)
+            }
+
+            Text(
+                text = "Spotify’s Web API limits play-by-play logs to 50 recent items, but provides historical top rankings across 4 weeks, 6 months, and long-term. For full timestamped history, import Extended Streaming History JSON in Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!isConnected) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenSettings),
+                    shape = RoundedCornerShape(12.dp),
+                    color = ElectricMint.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ElectricMint.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = "Connect Spotify in Settings to Load Top Eras",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricMint,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "short_term" to "4 Weeks",
+                        "medium_term" to "6 Months",
+                        "long_term" to "All-Time"
+                    ).forEach { (rangeKey, label) ->
+                        FilterChip(
+                            selected = snapshot?.timeRange == rangeKey,
+                            onClick = { onFetchRange(rangeKey) },
+                            enabled = !isLoading,
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                if (isLoading) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = CobaltPulse
+                    )
+                }
+
+                if (snapshot != null) {
+                    Text(
+                        text = "TOP ARTISTS • ${snapshot.label.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricViolet
+                    )
+                    snapshot.topArtists.take(5).forEach { entry ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "#${entry.rank}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ElectricViolet,
+                                modifier = Modifier.width(28.dp)
+                            )
+                            Text(
+                                text = entry.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = entry.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "TOP TRACKS • ${snapshot.label.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricMint
+                    )
+                    snapshot.topTracks.take(5).forEach { entry ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "#${entry.rank}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ElectricMint,
+                                modifier = Modifier.width(28.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = entry.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

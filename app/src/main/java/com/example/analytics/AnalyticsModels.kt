@@ -321,3 +321,17 @@ data class DailyHistoryGroup(
     val events: List<ListeningEvent>,
     val repeatedTrackKeys: Set<String>
 )
+
+data class TodayListeningStats(
+    val date: LocalDate,
+    val playCount: Int,
+    val qualifiedPlays: Int,
+    val duration: DurationBreakdown,
+    val uniqueTracks: Int,
+    val uniqueArtists: Int,
+    val topTrackName: String?,
+    val topTrackKey: String?,
+    val topArtistName: String?,
+    val recentTodayEvents: List<ListeningEvent>
+)
+

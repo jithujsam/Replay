@@ -928,4 +928,34 @@ object ReplayAnalyticsEngine {
             )
         }
     }
+
+    fun computeTodayListening(
+        allEvents: List<ListeningEvent>,
+        thresholdMs: Long = 30_000L,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        today: LocalDate = LocalDate.now(zoneId)
+    ): TodayListeningStats {
+        val startMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val endMs = today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val todayEvents = allEvents
+            .filter { it.playedAtEpochMs in startMs until endMs }
+            .sortedByDescending { it.playedAtEpochMs }
+
+        val topTrackGroup = todayEvents.groupBy { it.trackKey }.values.maxByOrNull { it.size }
+        val topArtist = todayEvents.groupBy { it.artistName }.maxByOrNull { it.value.size }?.key
+
+        return TodayListeningStats(
+            date = today,
+            playCount = todayEvents.size,
+            qualifiedPlays = todayEvents.count { it.isQualifiedPlay(thresholdMs) },
+            duration = computeDurationBreakdown(todayEvents),
+            uniqueTracks = todayEvents.map { it.trackKey }.distinct().size,
+            uniqueArtists = todayEvents.map { it.artistKey }.distinct().size,
+            topTrackName = topTrackGroup?.firstOrNull()?.trackName,
+            topTrackKey = topTrackGroup?.firstOrNull()?.trackKey,
+            topArtistName = topArtist,
+            recentTodayEvents = todayEvents.take(8)
+        )
+    }
 }
+

@@ -12,6 +12,7 @@ import com.example.analytics.ListeningIntelligenceReport
 import com.example.analytics.MonthlyDashboardStats
 import com.example.analytics.ReplayAnalyticsEngine
 import com.example.analytics.SongDetailStats
+import com.example.analytics.TodayListeningStats
 import com.example.analytics.TrackRanking
 import com.example.analytics.WrappedDeck
 import com.example.analytics.WrappedEngine
@@ -23,11 +24,16 @@ import com.example.data.local.ReplayDatabase
 import com.example.data.local.RoomListeningStorageAdapter
 import com.example.data.model.AppPreferences
 import com.example.data.model.ListeningEvent
+import com.example.services.AiInsightMode
+import com.example.services.AiInsightResponse
+import com.example.services.CurrentlyPlayingState
 import com.example.services.ExportService
 import com.example.services.HistoryImportService
 import com.example.services.ImportProgress
 import com.example.services.ImportSummary
+import com.example.services.OpenRouterAiService
 import com.example.services.SpotifyApiService
+import com.example.services.SpotifyHistoricalTopSnapshot
 import com.example.services.SpotifyPkceAuthService
 import com.example.services.SpotifySyncResult
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +85,14 @@ data class HistoryUiState(
     val availableYears: List<Int>
 )
 
+data class AiInsightUiState(
+    val isConfigured: Boolean = false,
+    val isLoading: Boolean = false,
+    val activeMode: AiInsightMode = AiInsightMode.LINER_NOTES,
+    val response: AiInsightResponse? = null,
+    val errorMessage: String? = null
+)
+
 sealed interface UiEvent {
     data class ShowMessage(val message: String, val isError: Boolean = false) : UiEvent
     data class LaunchBrowserAuth(val uri: Uri) : UiEvent
@@ -94,6 +108,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
     private val authService = SpotifyPkceAuthService(preferencesStore)
     private val spotifyApi = SpotifyApiService(authService, preferencesStore, storageAdapter)
     private val importService = HistoryImportService(storageAdapter)
+    private val openRouterAi = OpenRouterAiService()
 
     // Strictly isolated deterministic demo dataset — never stored in Room or mixed with real events
     private val demoEvents: List<ListeningEvent> by lazy {
@@ -144,8 +159,60 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
     private val _lastImportSummary = MutableStateFlow<ImportSummary?>(null)
     val lastImportSummary: StateFlow<ImportSummary?> = _lastImportSummary.asStateFlow()
 
+    private val _liveCurrentlyPlaying = MutableStateFlow<CurrentlyPlayingState?>(null)
+    private val _isRefreshingNowPlaying = MutableStateFlow(false)
+    val isRefreshingNowPlaying: StateFlow<Boolean> = _isRefreshingNowPlaying.asStateFlow()
+
+    val currentlyPlaying: StateFlow<CurrentlyPlayingState?> = combine(
+        _liveCurrentlyPlaying,
+        preferences
+    ) { live, prefs ->
+        if (prefs.isDemoMode) {
+            CurrentlyPlayingState(
+                isPlaying = true,
+                trackName = "Midnight Telemetry",
+                artistName = "Solstice Radio",
+                albumName = "Neon Frequencies",
+                albumArtUrl = null,
+                spotifyTrackUri = "spotify:track:demo001",
+                progressMs = 138_000L,
+                durationMs = 224_000L,
+                fetchedAtMs = System.currentTimeMillis(),
+                isDemo = true
+            )
+        } else {
+            live
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _historicalTopSnapshot = MutableStateFlow<SpotifyHistoricalTopSnapshot?>(null)
+    val historicalTopSnapshot: StateFlow<SpotifyHistoricalTopSnapshot?> = _historicalTopSnapshot.asStateFlow()
+
+    private val _isLoadingHistoricalTop = MutableStateFlow(false)
+    val isLoadingHistoricalTop: StateFlow<Boolean> = _isLoadingHistoricalTop.asStateFlow()
+
+    private val _aiInsightState = MutableStateFlow(
+        AiInsightUiState(isConfigured = openRouterAi.isConfigured())
+    )
+    val aiInsightState: StateFlow<AiInsightUiState> = _aiInsightState.asStateFlow()
+
     private val _uiEvents = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val uiEvents: SharedFlow<UiEvent> = _uiEvents.asSharedFlow()
+
+    val todayListening: StateFlow<TodayListeningStats> = combine(
+        activeEvents,
+        preferences
+    ) { events, prefs ->
+        ReplayAnalyticsEngine.computeTodayListening(
+            allEvents = events,
+            thresholdMs = prefs.qualifiedPlayThresholdMs,
+            zoneId = ZoneId.systemDefault()
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = ReplayAnalyticsEngine.computeTodayListening(emptyList())
+    )
 
     val availableMonths: StateFlow<List<YearMonth>> = activeEvents
         .map { ReplayAnalyticsEngine.availableMonths(it, ZoneId.systemDefault()) }
@@ -456,6 +523,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
             preferencesStore.setDemoMode(false)
             _uiEvents.tryEmit(UiEvent.ShowMessage("Connected to $name! Syncing recently played tracks..."))
             val syncRes = spotifyApi.syncRecentlyPlayed()
+            refreshCurrentlyPlaying()
             _isSyncing.value = false
             syncRes.onSuccess { sync ->
                 _lastSyncResult.value = sync
@@ -466,10 +534,81 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun refreshCurrentlyPlaying() {
+        if (preferences.value.isDemoMode) return
+        if (!preferences.value.isSpotifyConnected) {
+            _liveCurrentlyPlaying.value = null
+            return
+        }
+        viewModelScope.launch {
+            _isRefreshingNowPlaying.value = true
+            val res = spotifyApi.fetchCurrentlyPlaying()
+            _isRefreshingNowPlaying.value = false
+            res.onSuccess { state ->
+                _liveCurrentlyPlaying.value = state
+            }.onFailure { err ->
+                _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "Could not check Now Playing.", isError = true))
+            }
+        }
+    }
+
+    fun fetchSpotifyHistoricalTop(timeRange: String = "long_term") {
+        viewModelScope.launch {
+            _isLoadingHistoricalTop.value = true
+            val res = spotifyApi.fetchHistoricalTopSnapshot(timeRange)
+            _isLoadingHistoricalTop.value = false
+            res.onSuccess { snapshot ->
+                _historicalTopSnapshot.value = snapshot
+                _uiEvents.tryEmit(UiEvent.ShowMessage("Loaded Spotify ${snapshot.label} top tracks & artists."))
+            }.onFailure { err ->
+                _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "Could not load Spotify top history.", isError = true))
+            }
+        }
+    }
+
+    fun generateAiInsight(mode: AiInsightMode, customQuestion: String? = null) {
+        if (_aiInsightState.value.isLoading) return
+        val monthly = monthlyDashboard.value
+        val today = todayListening.value
+        val intel = discoverState.value.intelligence
+        if (monthly.totalPlayEvents == 0 && today.playCount == 0) {
+            _uiEvents.tryEmit(UiEvent.ShowMessage("Import listening history or enable Demo Mode first so AI can analyze real stats.", isError = true))
+            return
+        }
+        viewModelScope.launch {
+            _aiInsightState.update {
+                it.copy(
+                    isLoading = true,
+                    activeMode = mode,
+                    errorMessage = null
+                )
+            }
+            val result = openRouterAi.generateListeningInsight(
+                mode = mode,
+                monthly = monthly,
+                today = today,
+                intelligence = intel,
+                customQuestion = customQuestion
+            )
+            result.onSuccess { response ->
+                _aiInsightState.update {
+                    it.copy(isLoading = false, response = response, errorMessage = null)
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "AI insight request failed."
+                _aiInsightState.update {
+                    it.copy(isLoading = false, errorMessage = msg)
+                }
+                _uiEvents.tryEmit(UiEvent.ShowMessage(msg, isError = true))
+            }
+        }
+    }
+
     fun syncSpotifyNow() {
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
+            refreshCurrentlyPlaying()
             val result = spotifyApi.syncRecentlyPlayed()
             _isSyncing.value = false
             result.onSuccess { sync ->
