@@ -1,0 +1,147 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        (!('spotifyDisplayName' in data) || (data.spotifyDisplayName is string && data.spotifyDisplayName.size() <= 120)) &&
+        (!('spotifyUserId' in data) || (data.spotifyUserId is string && data.spotifyUserId.size() <= 120)) &&
+        data.qualifiedPlayThresholdMs is int && data.qualifiedPlayThresholdMs >= 5000 && data.qualifiedPlayThresholdMs <= 180000 &&
+        (!('lastSyncedAtMs' in data) || (data.lastSyncedAtMs is int && data.lastSyncedAtMs >= 0)) &&
+        (!('totalSyncedEvents' in data) || (data.totalSyncedEvents is int && data.totalSyncedEvents >= 0)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidListeningEvent(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.trackName is string && data.trackName.size() >= 1 && data.trackName.size() <= 300 &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 300 &&
+        data.albumName is string && data.albumName.size() <= 300 &&
+        (!('spotifyTrackUri' in data) || (data.spotifyTrackUri is string && data.spotifyTrackUri.size() <= 200)) &&
+        (!('albumArtUrl' in data) || (data.albumArtUrl is string && data.albumArtUrl.size() <= 500)) &&
+        data.playedAtEpochMs is int && data.playedAtEpochMs > 0 &&
+        data.exactDurationMs is int && data.exactDurationMs >= 0 && data.exactDurationMs <= 86400000 &&
+        data.estimatedDurationMs is int && data.estimatedDurationMs >= 0 && data.estimatedDurationMs <= 86400000 &&
+        data.durationIsExact is bool &&
+        data.source is string && (data.source == 'IMPORTED_HISTORY' || data.source == 'SPOTIFY_API') &&
+        data.skipped is bool &&
+        (!('reasonStart' in data) || (data.reasonStart is string && data.reasonStart.size() <= 100)) &&
+        (!('reasonEnd' in data) || (data.reasonEnd is string && data.reasonEnd.size() <= 100)) &&
+        data.dedupKey is string && data.dedupKey.size() >= 1 && data.dedupKey.size() <= 160 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLivePlaybackState(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.playing is bool &&
+        data.trackName is string && data.trackName.size() >= 1 && data.trackName.size() <= 300 &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 300 &&
+        data.albumName is string && data.albumName.size() <= 300 &&
+        (!('albumArtUrl' in data) || (data.albumArtUrl is string && data.albumArtUrl.size() <= 500)) &&
+        (!('spotifyTrackUri' in data) || (data.spotifyTrackUri is string && data.spotifyTrackUri.size() <= 200)) &&
+        data.progressMs is int && data.progressMs >= 0 && data.progressMs <= 86400000 &&
+        data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Per-user profile & settings
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'qualifiedPlayThresholdMs', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'spotifyDisplayName', 'spotifyUserId', 'qualifiedPlayThresholdMs', 'lastSyncedAtMs', 'totalSyncedEvents', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'spotifyDisplayName', 'spotifyUserId', 'qualifiedPlayThresholdMs', 'lastSyncedAtMs', 'totalSyncedEvents', 'createdAt', 'updatedAt']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'spotifyDisplayName', 'spotifyUserId', 'qualifiedPlayThresholdMs', 'lastSyncedAtMs', 'totalSyncedEvents', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Per-user cloud listening archive
+      match /listening_events/{eventId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(eventId) &&
+          incoming().keys().hasAll(['userId', 'trackName', 'artistName', 'albumName', 'playedAtEpochMs', 'exactDurationMs', 'estimatedDurationMs', 'durationIsExact', 'source', 'skipped', 'dedupKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'trackName', 'artistName', 'albumName', 'spotifyTrackUri', 'albumArtUrl', 'playedAtEpochMs', 'exactDurationMs', 'estimatedDurationMs', 'durationIsExact', 'source', 'skipped', 'reasonStart', 'reasonEnd', 'dedupKey', 'createdAt', 'updatedAt']) &&
+          isValidListeningEvent(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(eventId) &&
+          isValidListeningEvent(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().dedupKey == existing().dedupKey &&
+          incoming().keys().hasOnly(['userId', 'trackName', 'artistName', 'albumName', 'spotifyTrackUri', 'albumArtUrl', 'playedAtEpochMs', 'exactDurationMs', 'estimatedDurationMs', 'durationIsExact', 'source', 'skipped', 'reasonStart', 'reasonEnd', 'dedupKey', 'createdAt', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['exactDurationMs', 'estimatedDurationMs', 'durationIsExact', 'source', 'skipped', 'reasonStart', 'reasonEnd', 'albumArtUrl', 'spotifyTrackUri', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+      }
+
+      // Per-user live Now Playing snapshot
+      match /live_state/{stateId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(stateId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(stateId) &&
+          incoming().keys().hasAll(['userId', 'playing', 'trackName', 'artistName', 'albumName', 'progressMs', 'durationMs', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'playing', 'trackName', 'artistName', 'albumName', 'albumArtUrl', 'spotifyTrackUri', 'progressMs', 'durationMs', 'createdAt', 'updatedAt']) &&
+          isValidLivePlaybackState(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(stateId) &&
+          isValidLivePlaybackState(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().keys().hasOnly(['userId', 'playing', 'trackName', 'artistName', 'albumName', 'albumArtUrl', 'spotifyTrackUri', 'progressMs', 'durationMs', 'createdAt', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['playing', 'trackName', 'artistName', 'albumName', 'albumArtUrl', 'spotifyTrackUri', 'progressMs', 'durationMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(stateId);
+      }
+    }
+  }
+}

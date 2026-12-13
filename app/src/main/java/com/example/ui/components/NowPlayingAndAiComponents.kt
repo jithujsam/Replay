@@ -18,46 +18,46 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Today
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.analytics.TodayListeningStats
-import com.example.services.AiInsightMode
 import com.example.services.CurrentlyPlayingState
-import com.example.services.OpenRouterAiService
+import com.example.ui.screens.ReplayAuraOrb
+import com.example.ui.theme.CharcoalInk
 import com.example.ui.theme.CobaltPulse
-import com.example.ui.theme.ElectricMint
-import com.example.ui.theme.ElectricViolet
-import com.example.ui.theme.ErrorCoral
-import com.example.ui.theme.SolarTangerine
-import com.example.viewmodel.AiInsightUiState
+import com.example.ui.theme.CobaltPulseDim
+import com.example.ui.theme.IndigoPrimary
+import com.example.ui.theme.LavenderTint
+import com.example.ui.theme.LiveEmerald
+import com.example.ui.theme.LiveEmeraldTint
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.PeachDeep
+import com.example.ui.theme.PeachTint
+import com.example.ui.theme.PureSurface
+import com.example.ui.theme.SoftHairline
+import com.example.viewmodel.CloudSyncStatus
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -66,12 +66,17 @@ import kotlin.math.roundToInt
 private val todayTimeFmt = DateTimeFormatter.ofPattern("HH:mm")
 private val todayDateFmt = DateTimeFormatter.ofPattern("EEE, MMM d")
 
+/**
+ * Reference-inspired Floating Hero Card (Iridescent Aura Orb + Live Track Status + Pill CTA)
+ * paired with soft white rounded Quick-Tile Bento cards for Today's Live Listening.
+ */
 @Composable
 fun NowPlayingAndTodaySection(
     currentlyPlaying: CurrentlyPlayingState?,
     isRefreshingNowPlaying: Boolean,
     isSpotifyConnected: Boolean,
     isDemoMode: Boolean,
+    cloudSyncStatus: CloudSyncStatus,
     today: TodayListeningStats,
     onRefreshNowPlaying: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -80,512 +85,378 @@ fun NowPlayingAndTodaySection(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Live Now Playing Card
+        // 1. Featured Hero Live Card (inspired by reference orb promo card)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("now_playing_card"),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                1.dp,
-                if (currentlyPlaying?.isPlaying == true) ElectricMint.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.outline
-            )
+            shape = RoundedCornerShape(28.dp),
+            color = PureSurface,
+            shadowElevation = 2.dp,
+            border = BorderStroke(1.dp, SoftHairline)
         ) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                ElectricMint.copy(alpha = if (currentlyPlaying?.isPlaying == true) 0.14f else 0.05f),
-                                ElectricViolet.copy(alpha = 0.08f),
-                                MaterialTheme.colorScheme.surface
-                            )
-                        )
-                    )
-                    .padding(16.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.GraphicEq,
-                                contentDescription = "Now playing",
-                                tint = if (currentlyPlaying?.isPlaying == true) ElectricMint else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = when {
-                                    currentlyPlaying?.isDemo == true -> "NOW PLAYING • DEMO"
-                                    currentlyPlaying?.isPlaying == true -> "NOW PLAYING LIVE"
-                                    currentlyPlaying != null -> "PAUSED ON SPOTIFY"
-                                    else -> "CURRENTLY PLAYING"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (currentlyPlaying?.isPlaying == true) ElectricMint else MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Left visual: Iridescent Aura Orb or Album Art framed over Aura Glow
+                    Box(contentAlignment = Alignment.Center) {
+                        ReplayAuraOrb(
+                            size = 86.dp,
+                            showEyes = currentlyPlaying == null || currentlyPlaying.albumArtUrl.isNullOrBlank()
+                        )
+                        if (currentlyPlaying != null && !currentlyPlaying.albumArtUrl.isNullOrBlank()) {
+                            AlbumArtThumb(
+                                albumArtUrl = currentlyPlaying.albumArtUrl,
+                                titleForMonogram = currentlyPlaying.trackName,
+                                size = 66.dp,
+                                cornerRadius = 20.dp
                             )
                         }
-                        if (isSpotifyConnected && !isDemoMode) {
-                            IconButton(
-                                onClick = onRefreshNowPlaying,
+                    }
+
+                    // Right details: Lavender pill badge, crisp Poppins title, outline pill CTA
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Top status pill
+                        val isLive = currentlyPlaying?.isPlaying == true
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isLive) LiveEmeraldTint else LavenderTint
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isLive) LiveEmerald else IndigoPrimary)
+                                )
+                                Text(
+                                    text = when {
+                                        currentlyPlaying?.isDemo == true -> "Live Preview • Demo"
+                                        isLive -> "Playing Live"
+                                        currentlyPlaying != null -> "Paused • Synced"
+                                        isSpotifyConnected -> "Live Polling Active"
+                                        else -> "Ready for Live Data"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isLive) LiveEmerald else IndigoPrimary
+                                )
+                            }
+                        }
+
+                        if (currentlyPlaying != null) {
+                            Text(
+                                text = currentlyPlaying.trackName,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = CharcoalInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(currentlyPlaying.artistName)
+                                    if (currentlyPlaying.albumName.isNotBlank()) {
+                                        append(" • ")
+                                        append(currentlyPlaying.albumName)
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedSlate,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = if (isSpotifyConnected) "Listening for Spotify" else "Connect Spotify Live",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = CharcoalInk
+                            )
+                            Text(
+                                text = if (isSpotifyConnected) {
+                                    "Auto-refreshes every 15s and saves to Firebase."
+                                } else {
+                                    "Stream live Now Playing & save every play in Firebase."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedSlate,
+                                maxLines = 2
+                            )
+                        }
+
+                        // Compact pill action button (reference outline pill style)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (isSpotifyConnected && !isDemoMode) onRefreshNowPlaying()
+                                    else onOpenSettings()
+                                },
                                 enabled = !isRefreshingNowPlaying,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, IndigoPrimary.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = IndigoPrimary),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    horizontal = 14.dp,
+                                    vertical = 0.dp
+                                ),
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .height(34.dp)
                                     .testTag("refresh_now_playing_button")
                             ) {
                                 if (isRefreshingNowPlaying) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(14.dp),
                                         strokeWidth = 2.dp,
-                                        color = ElectricMint
+                                        color = IndigoPrimary
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = "Refresh currently playing",
-                                        tint = ElectricMint,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = if (isSpotifyConnected) Icons.Default.Refresh else Icons.Default.GraphicEq,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isSpotifyConnected && !isDemoMode) "Refresh Live" else "Connect",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+
+                            if (cloudSyncStatus.isConnected) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudDone,
+                                        contentDescription = "Firebase synced",
+                                        tint = IndigoPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "${cloudSyncStatus.cloudEventsCount} in cloud",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MutedSlate
                                     )
                                 }
                             }
                         }
                     }
+                }
 
-                    if (currentlyPlaying != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AlbumArtThumb(
-                                albumArtUrl = currentlyPlaying.albumArtUrl,
-                                titleForMonogram = currentlyPlaying.trackName,
-                                size = 58.dp,
-                                cornerRadius = 14.dp
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = currentlyPlaying.trackName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = currentlyPlaying.artistName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = ElectricMint,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (currentlyPlaying.albumName.isNotBlank()) {
-                                    Text(
-                                        text = currentlyPlaying.albumName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        if (currentlyPlaying.durationMs > 0L) {
-                            val progress = (currentlyPlaying.progressMs.toFloat() / currentlyPlaying.durationMs.toFloat())
-                                .coerceIn(0f, 1f)
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(CircleShape),
-                                    color = ElectricMint,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = formatMsShort(currentlyPlaying.progressMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = formatMsShort(currentlyPlaying.durationMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    } else if (isSpotifyConnected) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Headphones,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Nothing playing on Spotify right now. Tap refresh once playback starts.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        Row(
+                // Live 1-second advancing progress bar
+                if (currentlyPlaying != null && currentlyPlaying.durationMs > 0L) {
+                    val progress = (currentlyPlaying.progressMs.toFloat() / currentlyPlaying.durationMs.toFloat())
+                        .coerceIn(0f, 1f)
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        LinearProgressIndicator(
+                            progress = { progress },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(onClick = onOpenSettings),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = IndigoPrimary,
+                            trackColor = LavenderTint
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Connect Spotify in Settings to see live Now Playing track status.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
+                                text = formatMsShort(currentlyPlaying.progressMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IndigoPrimary
                             )
-                            Spacer(Modifier.width(8.dp))
-                            ConfidencePill(text = "CONNECT", color = ElectricMint)
+                            Text(
+                                text = formatMsShort(currentlyPlaying.durationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSlate
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 2. Today's Listening Section
-        Surface(
+        // 2. Reference-style Quick Bento Tiles for Today's Live Listening
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Today • ${today.date.format(todayDateFmt)}",
+                style = MaterialTheme.typography.titleMedium,
+                color = CharcoalInk
+            )
+            ConfidencePill(
+                text = if (today.playCount > 0) today.duration.confidenceBadge else "QUIET",
+                color = IndigoPrimary
+            )
+        }
+
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("today_listening_card"),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Today,
-                            contentDescription = "Today listening",
-                            tint = CobaltPulse,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "TODAY • ${today.date.format(todayDateFmt).uppercase()}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = CobaltPulse
-                        )
-                    }
-                    ConfidencePill(
-                        text = if (today.playCount > 0) today.duration.confidenceBadge else "QUIET",
-                        color = CobaltPulse
-                    )
-                }
-
-                if (today.playCount == 0) {
-                    Text(
-                        text = "No spins logged for today yet. Sync Spotify after listening or explore Demo Mode.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        TodayMiniMetric(
-                            label = "PLAYS",
-                            value = "${today.playCount}",
-                            accent = ElectricMint,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TodayMiniMetric(
-                            label = "MINUTES",
-                            value = "${today.duration.totalMinutes.roundToInt()}m",
-                            accent = CobaltPulse,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TodayMiniMetric(
-                            label = "ARTISTS",
-                            value = "${today.uniqueArtists}",
-                            accent = ElectricViolet,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    // Horizontal recent spins strip for Today
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        today.recentTodayEvents.take(6).forEach { ev ->
-                            val tStr = Instant.ofEpochMilli(ev.playedAtEpochMs)
-                                .atZone(ZoneId.systemDefault())
-                                .toLocalTime()
-                                .format(todayTimeFmt)
-                            Surface(
-                                modifier = Modifier
-                                    .width(166.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSongClick(ev.trackKey) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(
-                                        text = tStr,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ElectricMint
-                                    )
-                                    Text(
-                                        text = ev.trackName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = ev.artistName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            ReferenceQuickTile(
+                icon = Icons.Default.PlayArrow,
+                iconBg = LavenderTint,
+                iconTint = IndigoPrimary,
+                value = "${today.playCount}",
+                label = "Today Plays",
+                modifier = Modifier.weight(1f)
+            )
+            ReferenceQuickTile(
+                icon = Icons.Default.Schedule,
+                iconBg = PeachTint,
+                iconTint = PeachDeep,
+                value = "${today.duration.totalMinutes.roundToInt()}m",
+                label = "Minutes",
+                modifier = Modifier.weight(1f)
+            )
+            ReferenceQuickTile(
+                icon = Icons.Default.Person,
+                iconBg = CobaltPulseDim,
+                iconTint = CobaltPulse,
+                value = "${today.uniqueArtists}",
+                label = "Artists",
+                modifier = Modifier.weight(1f)
+            )
         }
-    }
-}
 
-@Composable
-private fun TodayMiniMetric(
-    label: String,
-    value: String,
-    accent: androidx.compose.ui.graphics.Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleLarge, color = accent)
-    }
-}
-
-@Composable
-fun OpenRouterAiInsightsCard(
-    state: AiInsightUiState,
-    onGeneratePreset: (AiInsightMode) -> Unit,
-    onAskCustomQuestion: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var questionText by rememberSaveable { mutableStateOf("") }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("openrouter_ai_insights_card"),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.5f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            ElectricViolet.copy(alpha = 0.14f),
-                            MaterialTheme.colorScheme.surface
-                        )
-                    )
-                )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = "AI Music Analyst",
-                        tint = ElectricViolet,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "AI MUSIC CRITIC",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ElectricViolet
-                        )
-                        Text(
-                            text = "OpenRouter • ${OpenRouterAiService.MODEL_ID}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                ConfidencePill(
-                    text = if (state.isConfigured) "READY" else "KEY NEEDED",
-                    color = if (state.isConfigured) ElectricMint else SolarTangerine
-                )
-            }
-
-            // One-tap preset modes
+        // Horizontal strip of Today's Spins (clean floating white pills)
+        if (today.recentTodayEvents.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AiInsightMode.entries.forEach { mode ->
-                    val selected = state.activeMode == mode && state.response != null
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onGeneratePreset(mode) },
-                        enabled = !state.isLoading,
-                        label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricViolet,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        modifier = Modifier.testTag("ai_preset_${mode.name.lowercase()}")
-                    )
-                }
-            }
-
-            // Custom question box
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = questionText,
-                    onValueChange = { questionText = it },
-                    placeholder = { Text("Ask GPT-5 Nano about your listening habits...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("ai_custom_question_input")
-                )
-                Button(
-                    onClick = {
-                        if (questionText.isNotBlank()) {
-                            val q = questionText
-                            questionText = ""
-                            onAskCustomQuestion(q)
-                        } else {
-                            onGeneratePreset(AiInsightMode.LINER_NOTES)
-                        }
-                    },
-                    enabled = !state.isLoading,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricViolet,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .height(52.dp)
-                        .testTag("ai_send_button")
-                ) {
-                    if (state.isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSecondary
-                        )
-                    } else {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Generate AI insight", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            if (!state.errorMessage.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ErrorCoral.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.45f))
-                ) {
-                    Text(
-                        text = state.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ErrorCoral,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            if (state.response != null) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                today.recentTodayEvents.take(6).forEach { ev ->
+                    val tStr = Instant.ofEpochMilli(ev.playedAtEpochMs)
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalTime()
+                        .format(todayTimeFmt)
+                    Surface(
+                        modifier = Modifier
+                            .width(178.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onSongClick(ev.trackKey) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = PureSurface,
+                        border = BorderStroke(1.dp, SoftHairline)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = state.response.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = ElectricMint,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = state.response.modelUsed.substringAfterLast("/"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(LavenderTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Album,
+                                    contentDescription = null,
+                                    tint = IndigoPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ev.trackName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CharcoalInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$tStr • ${ev.artistName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedSlate,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Text(
-                            text = state.response.content,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReferenceQuickTile(
+    icon: ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = PureSurface,
+        border = BorderStroke(1.dp, SoftHairline)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = CharcoalInk
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSlate,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

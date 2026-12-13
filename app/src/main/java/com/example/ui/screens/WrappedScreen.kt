@@ -122,9 +122,11 @@ fun WrappedScreen(
                     selected = !isYearlyMode,
                     onClick = { isYearlyMode = false },
                     label = { Text("Monthly Story", style = MaterialTheme.typography.titleSmall) },
+                    shape = RoundedCornerShape(999.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElectricMint,
-                        selectedLabelColor = MaterialTheme.colorScheme.background
+                        selectedLabelColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.surface
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -134,9 +136,11 @@ fun WrappedScreen(
                     selected = isYearlyMode,
                     onClick = { isYearlyMode = true },
                     label = { Text("Yearly Wrapped", style = MaterialTheme.typography.titleSmall) },
+                    shape = RoundedCornerShape(999.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElectricViolet,
-                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary
+                        selectedLabelColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.surface
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -396,23 +400,17 @@ private fun WrappedStoryCard(
         border = BorderStroke(1.5.dp, accent.copy(alpha = 0.55f))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Generated ambient backdrop art
-            Image(
-                painter = painterResource(id = R.drawable.img_wrapped_backdrop_1797086522683),
-                contentDescription = "Wrapped story backdrop",
-                contentScale = ContentScale.Crop,
-                alpha = 0.34f,
-                modifier = Modifier.fillMaxSize()
-            )
+            // Soft iridescent pastel editorial backdrop matching light reference theme
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                                MaterialTheme.colorScheme.surface,
                                 accent.copy(alpha = 0.14f),
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
+                                com.example.ui.theme.PeachAccent.copy(alpha = 0.22f),
+                                MaterialTheme.colorScheme.surface
                             )
                         )
                     )

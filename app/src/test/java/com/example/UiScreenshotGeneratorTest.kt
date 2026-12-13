@@ -40,12 +40,10 @@ import com.example.analytics.TrackRanking
 import com.example.analytics.WrappedEngine
 import com.example.data.demo.DemoDatasetGenerator
 import com.example.data.model.AppPreferences
-import com.example.services.AiInsightMode
-import com.example.services.AiInsightResponse
 import com.example.services.CurrentlyPlayingState
-import com.example.services.OpenRouterAiService
 import com.example.services.SpotifyHistoricalTopSnapshot
 import com.example.services.SpotifyTopEntry
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
@@ -53,9 +51,12 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SongDetailScreen
 import com.example.ui.screens.WrappedScreen
-import com.example.ui.theme.ElectricMint
+import com.example.ui.theme.IndigoPrimary
+import com.example.ui.theme.LavenderTint
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.PureSurface
 import com.example.ui.theme.ReplayTheme
-import com.example.viewmodel.AiInsightUiState
+import com.example.viewmodel.CloudSyncStatus
 import com.example.viewmodel.DiscoverUiState
 import com.example.viewmodel.HistoryFilterState
 import com.example.viewmodel.HistoryUiState
@@ -92,6 +93,13 @@ class UiScreenshotGeneratorTest {
         spotifyRedirectUri = AppPreferences.DEFAULT_REDIRECT_URI
     )
 
+    private val sampleCloudStatus = CloudSyncStatus(
+        isConnected = true,
+        isSyncingToCloud = false,
+        cloudEventsCount = 428,
+        lastCloudSyncMs = System.currentTimeMillis()
+    )
+
     private val sampleNowPlaying by lazy {
         val latest = demoEvents.maxByOrNull { it.playedAtEpochMs }!!
         CurrentlyPlayingState(
@@ -107,18 +115,6 @@ class UiScreenshotGeneratorTest {
             isDemo = true
         )
     }
-
-    private val sampleAiState = AiInsightUiState(
-        isConfigured = true,
-        isLoading = false,
-        activeMode = AiInsightMode.LINER_NOTES,
-        response = AiInsightResponse(
-            title = AiInsightMode.LINER_NOTES.label,
-            content = "Your April listening leaned heavily into nocturnal synth-pop and crisp electronic grooves, anchored by Solstice Radio and Nadia K. Peak activity clustered between 21:00 and midnight with unusually high repeat loyalty on Midnight Telemetry.",
-            modelUsed = OpenRouterAiService.MODEL_ID,
-            generatedAtMs = System.currentTimeMillis()
-        )
-    )
 
     private val sampleHistoricalTop = SpotifyHistoricalTopSnapshot(
         timeRange = "medium_term",
@@ -183,6 +179,19 @@ class UiScreenshotGeneratorTest {
     }
 
     @Test
+    fun capture_00_auth_screen() {
+        composeTestRule.setContent {
+            ReplayTheme {
+                AuthScreen(
+                    onAuthSuccess = {},
+                    autoAttemptSilentSignIn = false
+                )
+            }
+        }
+        saveScreenshot("00_auth_screen.png")
+    }
+
+    @Test
     fun capture_01_onboarding() {
         composeTestRule.setContent {
             ReplayTheme {
@@ -206,19 +215,18 @@ class UiScreenshotGeneratorTest {
         composeTestRule.setContent {
             ReplayShellFrame(selectedRoute = ReplayRoutes.HOME) {
                 HomeScreen(
+                    userDisplayName = "Jasmin",
                     stats = stats,
                     today = today,
                     currentlyPlaying = sampleNowPlaying,
                     isRefreshingNowPlaying = false,
-                    aiInsightState = sampleAiState,
+                    cloudSyncStatus = sampleCloudStatus,
                     preferences = demoPrefs,
                     isSyncing = false,
                     onPreviousMonth = {},
                     onNextMonth = {},
                     onSyncSpotify = {},
                     onRefreshNowPlaying = {},
-                    onGenerateAiInsight = {},
-                    onAskAiQuestion = {},
                     onSongClick = {},
                     onExitDemoMode = {},
                     onEnableDemoMode = {},
@@ -229,8 +237,8 @@ class UiScreenshotGeneratorTest {
         }
         saveScreenshot("02_home_now_playing_today.png")
 
-        // Scroll down to showcase Top Tracks/Artists, AI Critic & Analytics Charts
-        composeTestRule.onNodeWithTag("home_screen_list").performScrollToIndex(7)
+        // Scroll down to showcase Top Tracks/Artists & Analytics Charts
+        composeTestRule.onNodeWithTag("home_screen_list").performScrollToIndex(6)
         saveScreenshot("03_home_analytics_ai.png")
     }
 
@@ -244,12 +252,9 @@ class UiScreenshotGeneratorTest {
                     preferences = demoPrefs,
                     historicalTopSnapshot = sampleHistoricalTop,
                     isLoadingHistoricalTop = false,
-                    aiInsightState = sampleAiState,
                     onPreviousMonth = {},
                     onNextMonth = {},
                     onFetchSpotifyHistoricalTop = {},
-                    onGenerateAiInsight = {},
-                    onAskAiQuestion = {},
                     onSongClick = {},
                     onExitDemoMode = {},
                     onEnableDemoMode = {},
@@ -352,13 +357,17 @@ class UiScreenshotGeneratorTest {
         composeTestRule.setContent {
             ReplayShellFrame(selectedRoute = ReplayRoutes.SETTINGS) {
                 SettingsScreen(
+                    userDisplayName = "Jasmin",
+                    cloudSyncStatus = sampleCloudStatus,
                     preferences = demoPrefs,
-                    realEventsCount = 0,
+                    realEventsCount = 428,
                     activeSourceSummary = sourceSummary,
                     isSyncing = false,
                     lastSyncResult = null,
                     importProgress = null,
                     lastImportSummary = null,
+                    onBackupToCloud = {},
+                    onSignOut = {},
                     onConnectSpotify = { _, _ -> },
                     onSaveSpotifyConfig = { _, _ -> },
                     onSyncSpotify = {},
@@ -403,8 +412,8 @@ private fun ReplayShellFrame(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
+                    containerColor = PureSurface,
+                    tonalElevation = 2.dp
                 ) {
                     frameTabs.forEach { tab ->
                         val selected = tab.route == selectedRoute
@@ -421,11 +430,11 @@ private fun ReplayShellFrame(
                                 Text(tab.label, style = MaterialTheme.typography.labelSmall)
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.background,
-                                selectedTextColor = ElectricMint,
-                                indicatorColor = ElectricMint,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                selectedIconColor = IndigoPrimary,
+                                selectedTextColor = IndigoPrimary,
+                                indicatorColor = LavenderTint,
+                                unselectedIconColor = MutedSlate,
+                                unselectedTextColor = MutedSlate
                             )
                         )
                     }

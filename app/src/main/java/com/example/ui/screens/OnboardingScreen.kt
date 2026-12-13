@@ -295,58 +295,46 @@ fun OnboardingScreen(
 
 @Composable
 private fun WelcomeStep() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(220.dp)
-            .clip(RoundedCornerShape(24.dp))
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_onboarding_hero_1797086522261),
-            contentDescription = "REPLAY vinyl editorial hero artwork",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.86f))
-                    )
-                )
-        )
         Column(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(18.dp)
+                .fillMaxWidth()
+                .padding(vertical = 24.dp, horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            ReplayAuraOrb(size = 156.dp, showEyes = true)
             Text(
-                text = "PERSONAL MUSIC JOURNAL",
+                text = "PERSONAL LIVE JOURNAL",
                 style = MaterialTheme.typography.labelLarge,
                 color = ElectricMint
             )
             Text(
                 text = "REPLAY",
-                style = MaterialTheme.typography.displayLarge,
+                style = MaterialTheme.typography.displayMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
         }
     }
 
     Text(
-        text = "Your entire Spotify listening life—mapped with editorial precision.",
+        text = "Your entire Spotify listening life—live and synced in Firebase.",
         style = MaterialTheme.typography.headlineMedium,
         color = MaterialTheme.colorScheme.onBackground
     )
     Text(
-        text = "Track monthly streaks, discover comeback tracks, audit exact vs. estimated durations, and generate shareable Monthly & Yearly Wrapped stories anytime.",
+        text = "Track live Now Playing & Today's spins, archive your full Spotify history in Firebase Firestore, and share Monthly & Yearly Wrapped stories anytime.",
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
@@ -356,15 +344,15 @@ private fun WelcomeStep() {
         ) {
             Icon(
                 imageVector = Icons.Default.Lock,
-                contentDescription = "Private local storage",
+                contentDescription = "Private cloud storage",
                 tint = ElectricMint,
                 modifier = Modifier.size(22.dp)
             )
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("100% Private & Local-First", style = MaterialTheme.typography.titleMedium)
+                Text("Private Firebase Cloud Backup", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "All listening history is stored solely in SQLite on this device. No external servers, no cloud tracking.",
+                    "Your listening history and preferences are isolated to your Google account in Firebase Firestore with instant local caching.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

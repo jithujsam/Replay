@@ -44,7 +44,6 @@ import com.example.analytics.DiscoveryReport
 import com.example.analytics.ListeningIntelligenceReport
 import com.example.analytics.TrackRanking
 import com.example.data.model.AppPreferences
-import com.example.services.AiInsightMode
 import com.example.services.SpotifyHistoricalTopSnapshot
 import com.example.ui.components.AlbumArtThumb
 import com.example.ui.components.ConfidencePill
@@ -55,14 +54,12 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.HourlyDistributionChart
 import com.example.ui.components.MiniBarTrendChart
 import com.example.ui.components.MonthSelectorBar
-import com.example.ui.components.OpenRouterAiInsightsCard
 import com.example.ui.components.WeekdayWeekendChart
 import com.example.ui.theme.CobaltPulse
 import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ReplayAccents
 import com.example.ui.theme.SolarTangerine
-import com.example.viewmodel.AiInsightUiState
 import com.example.viewmodel.DiscoverUiState
 import java.time.Instant
 import java.time.ZoneId
@@ -78,12 +75,9 @@ fun DiscoverScreen(
     preferences: AppPreferences,
     historicalTopSnapshot: SpotifyHistoricalTopSnapshot?,
     isLoadingHistoricalTop: Boolean,
-    aiInsightState: AiInsightUiState,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onFetchSpotifyHistoricalTop: (String) -> Unit,
-    onGenerateAiInsight: (AiInsightMode) -> Unit,
-    onAskAiQuestion: (String) -> Unit,
     onSongClick: (String) -> Unit,
     onExitDemoMode: () -> Unit,
     onEnableDemoMode: () -> Unit,
@@ -140,9 +134,10 @@ fun DiscoverScreen(
                                 style = MaterialTheme.typography.titleSmall
                             )
                         },
+                        shape = RoundedCornerShape(999.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElectricMint,
-                            selectedLabelColor = MaterialTheme.colorScheme.background,
+                            selectedLabelColor = Color.White,
                             containerColor = MaterialTheme.colorScheme.surface,
                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
@@ -262,14 +257,7 @@ fun DiscoverScreen(
             }
 
             4 -> {
-                // Listening Intelligence (AI + Behaviour + Identity + Trends)
-                item {
-                    OpenRouterAiInsightsCard(
-                        state = aiInsightState,
-                        onGeneratePreset = onGenerateAiInsight,
-                        onAskCustomQuestion = onAskAiQuestion
-                    )
-                }
+                // Listening Intelligence (Behaviour + Identity + Trends)
                 item {
                     ListeningIntelligenceSection(
                         report = state.intelligence,

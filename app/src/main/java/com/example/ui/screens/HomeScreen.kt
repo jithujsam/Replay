@@ -43,12 +43,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import com.example.analytics.ArtistRanking
 import com.example.analytics.MonthlyDashboardStats
 import com.example.analytics.TodayListeningStats
 import com.example.analytics.TrackRanking
 import com.example.data.model.AppPreferences
-import com.example.services.AiInsightMode
 import com.example.services.CurrentlyPlayingState
 import com.example.ui.components.AlbumArtThumb
 import com.example.ui.components.ConfidencePill
@@ -63,15 +64,21 @@ import com.example.ui.components.HourlyDistributionChart
 import com.example.ui.components.MonthSelectorBar
 import com.example.ui.components.MonthlyActivityHeatmap
 import com.example.ui.components.NowPlayingAndTodaySection
-import com.example.ui.components.OpenRouterAiInsightsCard
 import com.example.ui.components.WeekdayWeekendChart
 import com.example.ui.components.WeeklyTrendsLineChart
+import com.example.ui.theme.CharcoalInk
 import com.example.ui.theme.CobaltPulse
 import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.IndigoPrimary
+import com.example.ui.theme.LavenderTint
+import com.example.ui.theme.LiveEmerald
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.PureSurface
 import com.example.ui.theme.ReplayAccents
+import com.example.ui.theme.SoftHairline
 import com.example.ui.theme.SolarTangerine
-import com.example.viewmodel.AiInsightUiState
+import com.example.viewmodel.CloudSyncStatus
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
@@ -79,19 +86,18 @@ private val shortDayFmt = DateTimeFormatter.ofPattern("MMM d")
 
 @Composable
 fun HomeScreen(
+    userDisplayName: String,
     stats: MonthlyDashboardStats,
     today: TodayListeningStats,
     currentlyPlaying: CurrentlyPlayingState?,
     isRefreshingNowPlaying: Boolean,
-    aiInsightState: AiInsightUiState,
+    cloudSyncStatus: CloudSyncStatus,
     preferences: AppPreferences,
     isSyncing: Boolean,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSyncSpotify: () -> Unit,
     onRefreshNowPlaying: () -> Unit,
-    onGenerateAiInsight: (AiInsightMode) -> Unit,
-    onAskAiQuestion: (String) -> Unit,
     onSongClick: (String) -> Unit,
     onExitDemoMode: () -> Unit,
     onEnableDemoMode: () -> Unit,
@@ -107,23 +113,26 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Masthead
+        // Reference-inspired Greeting Header ("Hi, Name" + subtitle + circular live button)
         item {
+            val firstName = userDisplayName.trim().substringBefore(" ").ifBlank { "Listener" }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "MONTHLY JOURNAL",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ElectricMint
+                        text = "Hi, $firstName",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = CharcoalInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "REPLAY",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground
+                        text = "Your live Spotify listening journal",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSlate
                     )
                 }
                 Row(
@@ -133,38 +142,63 @@ fun HomeScreen(
                     if (stats.totalPlayEvents > 0) {
                         Surface(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(999.dp))
                                 .clickable(onClick = onOpenWrapped)
                                 .testTag("home_open_wrapped_pill"),
-                            shape = RoundedCornerShape(12.dp),
-                            color = ElectricViolet.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.55f))
+                            shape = RoundedCornerShape(999.dp),
+                            color = LavenderTint,
+                            border = BorderStroke(1.dp, IndigoPrimary.copy(alpha = 0.25f))
                         ) {
                             Text(
-                                text = "WRAPPED",
+                                text = "Wrapped",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = ElectricViolet,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                color = IndigoPrimary,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                             )
                         }
                     }
-                    if (preferences.isSpotifyConnected) {
-                        IconButton(
-                            onClick = onSyncSpotify,
-                            enabled = !isSyncing,
-                            modifier = Modifier.testTag("home_sync_button")
-                        ) {
+
+                    // Circular white button with live emerald dot (directly mirrors reference header icon)
+                    Surface(
+                        shape = CircleShape,
+                        color = PureSurface,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(1.dp, SoftHairline),
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !isSyncing) {
+                                if (preferences.isSpotifyConnected) onSyncSpotify() else onOpenSettings()
+                            }
+                            .testTag("home_sync_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             if (isSyncing) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = ElectricMint
+                                    color = IndigoPrimary
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Sync Spotify recently played",
-                                    tint = ElectricMint
+                                    contentDescription = "Sync live Spotify data",
+                                    tint = CharcoalInk,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 9.dp, end = 9.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (preferences.isSpotifyConnected || cloudSyncStatus.isConnected) {
+                                                LiveEmerald
+                                            } else {
+                                                IndigoPrimary
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -186,6 +220,7 @@ fun HomeScreen(
                 isRefreshingNowPlaying = isRefreshingNowPlaying,
                 isSpotifyConnected = preferences.isSpotifyConnected,
                 isDemoMode = preferences.isDemoMode,
+                cloudSyncStatus = cloudSyncStatus,
                 today = today,
                 onRefreshNowPlaying = onRefreshNowPlaying,
                 onOpenSettings = onOpenSettings,
@@ -364,15 +399,6 @@ fun HomeScreen(
         }
         item {
             TopFiveArtistsCard(artists = stats.topFiveArtists)
-        }
-
-        // OpenRouter AI Music Critic (openai/gpt-5-nano)
-        item {
-            OpenRouterAiInsightsCard(
-                state = aiInsightState,
-                onGeneratePreset = onGenerateAiInsight,
-                onAskCustomQuestion = onAskAiQuestion
-            )
         }
 
         // 6 Visual Charts

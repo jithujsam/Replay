@@ -1,12 +1,14 @@
 package com.example.viewmodel
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.analytics.AlbumRanking
 import com.example.analytics.ArtistRanking
 import com.example.analytics.DailyHistoryGroup
+import com.example.analytics.DataSourceSummary
 import com.example.analytics.DiscoveryReport
 import com.example.analytics.ListeningIntelligenceReport
 import com.example.analytics.MonthlyDashboardStats
@@ -17,26 +19,28 @@ import com.example.analytics.TrackRanking
 import com.example.analytics.WrappedDeck
 import com.example.analytics.WrappedEngine
 import com.example.analytics.WrappedSlide
+import com.example.data.cloud.ReplayFirestoreRepository
 import com.example.data.demo.DemoDatasetGenerator
 import com.example.data.local.ListeningStorageAdapter
 import com.example.data.local.PreferencesStore
 import com.example.data.local.ReplayDatabase
 import com.example.data.local.RoomListeningStorageAdapter
 import com.example.data.model.AppPreferences
+import com.example.data.model.EventSource
 import com.example.data.model.ListeningEvent
-import com.example.services.AiInsightMode
-import com.example.services.AiInsightResponse
 import com.example.services.CurrentlyPlayingState
 import com.example.services.ExportService
 import com.example.services.HistoryImportService
 import com.example.services.ImportProgress
 import com.example.services.ImportSummary
-import com.example.services.OpenRouterAiService
 import com.example.services.SpotifyApiService
 import com.example.services.SpotifyHistoricalTopSnapshot
 import com.example.services.SpotifyPkceAuthService
 import com.example.services.SpotifySyncResult
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -44,11 +48,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
@@ -85,11 +91,11 @@ data class HistoryUiState(
     val availableYears: List<Int>
 )
 
-data class AiInsightUiState(
-    val isConfigured: Boolean = false,
-    val isLoading: Boolean = false,
-    val activeMode: AiInsightMode = AiInsightMode.LINER_NOTES,
-    val response: AiInsightResponse? = null,
+data class CloudSyncStatus(
+    val isConnected: Boolean = false,
+    val isSyncingToCloud: Boolean = false,
+    val cloudEventsCount: Int = 0,
+    val lastCloudSyncMs: Long = 0L,
     val errorMessage: String? = null
 )
 
@@ -99,18 +105,22 @@ sealed interface UiEvent {
     data class ShareImageUri(val uri: Uri, val title: String) : UiEvent
 }
 
-class ReplayViewModel(application: Application) : AndroidViewModel(application) {
+class ReplayViewModel(
+    private val appContext: Context,
+    private val firestoreRepo: ReplayFirestoreRepository,
+    val currentUserId: String,
+    val userDisplayName: String
+) : ViewModel() {
 
-    private val database = ReplayDatabase.getInstance(application)
+    private val database = ReplayDatabase.getInstance(appContext)
     private val storageAdapter: ListeningStorageAdapter =
         RoomListeningStorageAdapter(database.listeningEventDao())
-    private val preferencesStore = PreferencesStore(application)
+    private val preferencesStore = PreferencesStore(appContext)
     private val authService = SpotifyPkceAuthService(preferencesStore)
     private val spotifyApi = SpotifyApiService(authService, preferencesStore, storageAdapter)
     private val importService = HistoryImportService(storageAdapter)
-    private val openRouterAi = OpenRouterAiService()
 
-    // Strictly isolated deterministic demo dataset — never stored in Room or mixed with real events
+    // Strictly isolated deterministic demo dataset — never stored in Room or Firebase
     private val demoEvents: List<ListeningEvent> by lazy {
         DemoDatasetGenerator.generate(LocalDate.now(), ZoneId.systemDefault())
     }
@@ -126,6 +136,11 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = 0
     )
+
+    private val _cloudSyncStatus = MutableStateFlow(CloudSyncStatus())
+    val cloudSyncStatus: StateFlow<CloudSyncStatus> = _cloudSyncStatus.asStateFlow()
+
+    private val _cloudLivePlayback = MutableStateFlow<CurrentlyPlayingState?>(null)
 
     private val activeEvents: StateFlow<List<ListeningEvent>> = combine(
         storageAdapter.observeAllRealEvents(),
@@ -160,14 +175,17 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
     val lastImportSummary: StateFlow<ImportSummary?> = _lastImportSummary.asStateFlow()
 
     private val _liveCurrentlyPlaying = MutableStateFlow<CurrentlyPlayingState?>(null)
+    private val _liveTickOffsetMs = MutableStateFlow(0L)
     private val _isRefreshingNowPlaying = MutableStateFlow(false)
     val isRefreshingNowPlaying: StateFlow<Boolean> = _isRefreshingNowPlaying.asStateFlow()
 
     val currentlyPlaying: StateFlow<CurrentlyPlayingState?> = combine(
         _liveCurrentlyPlaying,
+        _cloudLivePlayback,
+        _liveTickOffsetMs,
         preferences
-    ) { live, prefs ->
-        if (prefs.isDemoMode) {
+    ) { live, cloudLive, tickMs, prefs ->
+        val base = if (prefs.isDemoMode) {
             CurrentlyPlayingState(
                 isPlaying = true,
                 trackName = "Midnight Telemetry",
@@ -175,13 +193,21 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
                 albumName = "Neon Frequencies",
                 albumArtUrl = null,
                 spotifyTrackUri = "spotify:track:demo001",
-                progressMs = 138_000L,
+                progressMs = 128_000L,
                 durationMs = 224_000L,
                 fetchedAtMs = System.currentTimeMillis(),
                 isDemo = true
             )
         } else {
-            live
+            live ?: cloudLive
+        }
+        base?.let { state ->
+            if (state.isPlaying && state.durationMs > 0L) {
+                val advanced = (state.progressMs + tickMs) % state.durationMs
+                state.copy(progressMs = advanced)
+            } else {
+                state
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
@@ -190,11 +216,6 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isLoadingHistoricalTop = MutableStateFlow(false)
     val isLoadingHistoricalTop: StateFlow<Boolean> = _isLoadingHistoricalTop.asStateFlow()
-
-    private val _aiInsightState = MutableStateFlow(
-        AiInsightUiState(isConfigured = openRouterAi.isConfigured())
-    )
-    val aiInsightState: StateFlow<AiInsightUiState> = _aiInsightState.asStateFlow()
 
     private val _uiEvents = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val uiEvents: SharedFlow<UiEvent> = _uiEvents.asSharedFlow()
@@ -378,28 +399,224 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = WrappedEngine.buildYearlyWrapped(emptyList(), LocalDate.now().year)
     )
 
-    val allActiveEventsSummary = activeEvents.map {
-        ReplayAnalyticsEngine.computeSourceSummary(it)
+    val allActiveEventsSummary: StateFlow<DataSourceSummary> = activeEvents
+        .map { ReplayAnalyticsEngine.computeSourceSummary(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            ReplayAnalyticsEngine.computeSourceSummary(emptyList())
+        )
+
+    init {
+        if (currentUserId.isNotBlank()) {
+            initializeCloudSync()
+        }
+        startLivePollingLoop()
+        startLiveProgressTicker()
+    }
+
+    private fun initializeCloudSync() {
+        // Ensure user cloud profile document exists
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = preferences.value
+            firestoreRepo.upsertUserProfile(
+                userId = currentUserId,
+                displayName = userDisplayName,
+                spotifyDisplayName = prefs.spotifyDisplayName.takeIf { it.isNotBlank() },
+                spotifyUserId = prefs.spotifyUserId.takeIf { it.isNotBlank() },
+                qualifiedPlayThresholdMs = prefs.qualifiedPlayThresholdMs,
+                lastSyncedAtMs = prefs.lastSyncedAtMs.takeIf { it > 0L },
+                totalSyncedEvents = realEventsCount.value.toLong()
+            )
+        }
+
+        // Realtime Firestore listener: user profile preferences
+        viewModelScope.launch {
+            firestoreRepo.observeUserProfile(currentUserId)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    Log.w(TAG, "Profile sync warning", fsErr ?: error)
+                }
+                .collect { profile ->
+                    if (profile != null) {
+                        _cloudSyncStatus.update { it.copy(isConnected = true, errorMessage = null) }
+                        if (profile.qualifiedPlayThresholdMs in 5_000L..180_000L &&
+                            profile.qualifiedPlayThresholdMs != preferences.value.qualifiedPlayThresholdMs
+                        ) {
+                            preferencesStore.setQualifiedPlayThresholdMs(profile.qualifiedPlayThresholdMs)
+                        }
+                    }
+                }
+        }
+
+        // Realtime Firestore listener: cloud listening events -> hydrate local Room mirror live
+        viewModelScope.launch {
+            firestoreRepo.observeListeningEvents(currentUserId)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val root = fsErr ?: error
+                    _cloudSyncStatus.update {
+                        it.copy(errorMessage = root.localizedMessage ?: "Cloud sync paused")
+                    }
+                }
+                .collect { cloudEvents ->
+                    _cloudSyncStatus.update {
+                        it.copy(
+                            isConnected = true,
+                            cloudEventsCount = cloudEvents.size,
+                            lastCloudSyncMs = System.currentTimeMillis(),
+                            errorMessage = null
+                        )
+                    }
+                    if (cloudEvents.isNotEmpty()) {
+                        storageAdapter.mergeAndStoreEvents(cloudEvents)
+                    }
+                }
+        }
+
+        // Realtime Firestore listener: live Now Playing state across devices
+        viewModelScope.launch {
+            firestoreRepo.observeLivePlaybackState(currentUserId)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    Log.w(TAG, "Live playback listener warning", fsErr ?: error)
+                }
+                .collect { cloudLive ->
+                    _cloudLivePlayback.value = cloudLive
+                }
+        }
+    }
+
+    /**
+     * Keeps Now Playing & Recently Played continuously live while Spotify is connected.
+     */
+    private fun startLivePollingLoop() {
+        viewModelScope.launch {
+            var tickCounter = 0
+            while (isActive) {
+                val prefs = preferences.value
+                if (prefs.isSpotifyConnected && !prefs.isDemoMode) {
+                    val nowPlayingRes = spotifyApi.fetchCurrentlyPlaying()
+                    nowPlayingRes.onSuccess { state ->
+                        _liveCurrentlyPlaying.value = state
+                        _liveTickOffsetMs.value = 0L
+                        if (state != null && currentUserId.isNotBlank()) {
+                            firestoreRepo.upsertLivePlaybackState(currentUserId, state)
+                        }
+                    }
+                    // Every 4th cycle (~60s), also pull recently played & sync to Firebase
+                    if (tickCounter % 4 == 0 && !_isSyncing.value) {
+                        val syncRes = spotifyApi.syncRecentlyPlayed()
+                        syncRes.onSuccess { sync ->
+                            _lastSyncResult.value = sync
+                            if (sync.insertedCount > 0 || sync.upgradedCount > 0) {
+                                pushRecentLocalEventsToCloud(limit = 100)
+                            }
+                        }
+                    }
+                    tickCounter++
+                }
+                delay(15_000L)
+            }
+        }
+    }
+
+    /**
+     * Smooth 1-second live elapsed timer for the currently playing track bar.
+     */
+    private fun startLiveProgressTicker() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val current = currentlyPlaying.value
+                if (current != null && current.isPlaying && current.durationMs > 0L) {
+                    _liveTickOffsetMs.update { it + 1_000L }
+                }
+            }
+        }
+    }
+
+    private fun pushRecentLocalEventsToCloud(limit: Int = 500) {
+        if (currentUserId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _cloudSyncStatus.update { it.copy(isSyncingToCloud = true) }
+            val localEvents = storageAdapter.getAllRealEventsSnapshot()
+            val result = firestoreRepo.syncListeningEvents(currentUserId, localEvents, maxEventsToSync = limit)
+            result.onSuccess {
+                val prefs = preferences.value
+                firestoreRepo.upsertUserProfile(
+                    userId = currentUserId,
+                    displayName = userDisplayName,
+                    spotifyDisplayName = prefs.spotifyDisplayName.takeIf { it.isNotBlank() },
+                    spotifyUserId = prefs.spotifyUserId.takeIf { it.isNotBlank() },
+                    qualifiedPlayThresholdMs = prefs.qualifiedPlayThresholdMs,
+                    lastSyncedAtMs = System.currentTimeMillis(),
+                    totalSyncedEvents = localEvents.size.toLong()
+                )
+                _cloudSyncStatus.update {
+                    it.copy(
+                        isConnected = true,
+                        isSyncingToCloud = false,
+                        lastCloudSyncMs = System.currentTimeMillis(),
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                _cloudSyncStatus.update {
+                    it.copy(
+                        isSyncingToCloud = false,
+                        errorMessage = err.localizedMessage ?: "Cloud backup failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun backupAllToCloud() {
+        if (currentUserId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _cloudSyncStatus.update { it.copy(isSyncingToCloud = true) }
+            val localEvents = storageAdapter.getAllRealEventsSnapshot()
+            val res = firestoreRepo.syncListeningEvents(currentUserId, localEvents, maxEventsToSync = 1000)
+            _cloudSyncStatus.update { it.copy(isSyncingToCloud = false) }
+            res.onSuccess { count ->
+                _uiEvents.tryEmit(
+                    UiEvent.ShowMessage(
+                        if (count > 0) "Backed up $count listening records to Firebase Firestore."
+                        else "Firebase cloud archive is already up to date."
+                    )
+                )
+            }.onFailure { err ->
+                _uiEvents.tryEmit(UiEvent.ShowMessage(err.localizedMessage ?: "Firebase backup failed.", isError = true))
+            }
+        }
+    }
+
+    fun observeSongDetail(trackKey: String): StateFlow<SongDetailStats?> = combine(
+        activeEvents,
+        preferences
+    ) { events, prefs ->
+        ReplayAnalyticsEngine.computeSongDetail(
+            allEvents = events,
+            trackKey = trackKey,
+            thresholdMs = prefs.qualifiedPlayThresholdMs,
+            zoneId = ZoneId.systemDefault()
+        )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ReplayAnalyticsEngine.computeSourceSummary(emptyList())
+        initialValue = null
     )
-
-    fun observeSongDetail(trackKey: String): StateFlow<SongDetailStats?> {
-        return combine(activeEvents, preferences) { events, prefs ->
-            ReplayAnalyticsEngine.computeSongDetail(
-                allEvents = events,
-                trackKey = trackKey,
-                thresholdMs = prefs.qualifiedPlayThresholdMs,
-                zoneId = ZoneId.systemDefault()
-            )
-        }.flowOn(Dispatchers.Default).stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = null
-        )
-    }
 
     // Period navigation
     fun previousMonth() {
@@ -407,28 +624,27 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun nextMonth() {
-        _selectedYearMonth.update { it.plusMonths(1) }
-    }
-
-    fun selectMonth(yearMonth: YearMonth) {
-        _selectedYearMonth.value = yearMonth
+        val current = YearMonth.now()
+        _selectedYearMonth.update { ym ->
+            if (ym < current) ym.plusMonths(1) else ym
+        }
     }
 
     fun selectYear(year: Int) {
         _selectedYear.value = year
     }
 
-    // History filter mutations
+    // History filters
     fun updateHistoryQuery(query: String) {
         _historyFilter.update { it.copy(query = query) }
     }
 
     fun updateHistoryMonth(ym: YearMonth?) {
-        _historyFilter.update { it.copy(selectedMonth = ym, selectedYear = if (ym != null) null else it.selectedYear) }
+        _historyFilter.update { it.copy(selectedMonth = ym) }
     }
 
     fun updateHistoryYear(year: Int?) {
-        _historyFilter.update { it.copy(selectedYear = year, selectedMonth = if (year != null) null else it.selectedMonth) }
+        _historyFilter.update { it.copy(selectedYear = year) }
     }
 
     fun updateHistoryArtist(artist: String?) {
@@ -451,7 +667,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         _historyFilter.value = HistoryFilterState()
     }
 
-    // Onboarding & Mode controls
+    // Onboarding & Demo Mode
     fun completeOnboarding(enableDemoMode: Boolean) {
         viewModelScope.launch {
             preferencesStore.setDemoMode(enableDemoMode)
@@ -469,72 +685,66 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
             if (enabled) {
                 _selectedYearMonth.value = YearMonth.now()
                 _selectedYear.value = LocalDate.now().year
-                _uiEvents.tryEmit(UiEvent.ShowMessage("Demo Mode enabled — exploring isolated sample listening history."))
+                _uiEvents.tryEmit(UiEvent.ShowMessage("Demo Mode enabled (sample data isolated from Firebase & real history)."))
             } else {
-                val real = storageAdapter.getAllRealEventsSnapshot()
-                val latestRealMonth = ReplayAnalyticsEngine.availableMonths(real).firstOrNull()
-                if (latestRealMonth != null && real.isNotEmpty()) {
-                    _selectedYearMonth.value = latestRealMonth
-                    _selectedYear.value = latestRealMonth.year
-                }
-                _uiEvents.tryEmit(UiEvent.ShowMessage("Switched to your real local listening records."))
+                _uiEvents.tryEmit(UiEvent.ShowMessage("Switched to Live Data Mode."))
             }
         }
     }
 
     fun setQualifiedPlayThresholdSeconds(seconds: Int) {
+        val clampedMs = (seconds.coerceIn(5, 180)) * 1000L
         viewModelScope.launch {
-            preferencesStore.setQualifiedPlayThresholdMs(seconds * 1000L)
+            preferencesStore.setQualifiedPlayThresholdMs(clampedMs)
+            if (currentUserId.isNotBlank()) {
+                firestoreRepo.upsertUserProfile(
+                    userId = currentUserId,
+                    displayName = userDisplayName,
+                    qualifiedPlayThresholdMs = clampedMs
+                )
+            }
         }
     }
 
-    // Spotify OAuth PKCE & Sync
+    // Spotify OAuth PKCE
     fun saveSpotifyConfig(clientId: String, redirectUri: String) {
         viewModelScope.launch {
             preferencesStore.saveSpotifyConfig(clientId, redirectUri)
-            _uiEvents.tryEmit(UiEvent.ShowMessage("Spotify configuration saved locally."))
+            _uiEvents.tryEmit(UiEvent.ShowMessage("Spotify configuration saved."))
         }
     }
 
     fun startSpotifyConnect(clientId: String, redirectUri: String) {
         viewModelScope.launch {
-            val result = authService.prepareAuthorizationUri(clientId, redirectUri)
-            result.onSuccess { uri ->
-                _uiEvents.tryEmit(UiEvent.LaunchBrowserAuth(uri))
+            val res = authService.prepareAuthorizationUri(clientId, redirectUri)
+            res.onSuccess { authUri ->
+                _uiEvents.tryEmit(UiEvent.LaunchBrowserAuth(authUri))
             }.onFailure { err ->
-                _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "Invalid Spotify configuration.", isError = true))
+                _uiEvents.tryEmit(
+                    UiEvent.ShowMessage(err.message ?: "Enter your Spotify Client ID first.", isError = true)
+                )
             }
         }
     }
 
     fun handleSpotifyAuthRedirect(uri: Uri) {
         viewModelScope.launch {
-            _isSyncing.value = true
-            val tokenRes = authService.handleAuthCallback(uri)
-            if (tokenRes.isFailure) {
-                _isSyncing.value = false
-                _uiEvents.tryEmit(
-                    UiEvent.ShowMessage(tokenRes.exceptionOrNull()?.message ?: "Spotify login failed.", isError = true)
-                )
-                return@launch
-            }
-            val profileRes = spotifyApi.fetchCurrentProfile()
-            val name = profileRes.getOrNull()?.displayName ?: "Spotify"
-            preferencesStore.setDemoMode(false)
-            _uiEvents.tryEmit(UiEvent.ShowMessage("Connected to $name! Syncing recently played tracks..."))
-            val syncRes = spotifyApi.syncRecentlyPlayed()
-            refreshCurrentlyPlaying()
-            _isSyncing.value = false
-            syncRes.onSuccess { sync ->
-                _lastSyncResult.value = sync
-                _uiEvents.tryEmit(UiEvent.ShowMessage(sync.note))
+            val res = authService.handleAuthCallback(uri)
+            res.onSuccess {
+                val profileRes = spotifyApi.fetchCurrentProfile()
+                val name = profileRes.getOrNull()?.displayName ?: "Spotify"
+                preferencesStore.setDemoMode(false)
+                preferencesStore.setOnboardingCompleted(true)
+                _uiEvents.tryEmit(UiEvent.ShowMessage("Connected to $name! Syncing live playback & history..."))
+                syncSpotifyNow()
             }.onFailure { err ->
-                _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "Initial sync failed.", isError = true))
+                _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "Spotify authorization failed.", isError = true))
             }
         }
     }
 
     fun refreshCurrentlyPlaying() {
+        if (_isRefreshingNowPlaying.value) return
         if (preferences.value.isDemoMode) return
         if (!preferences.value.isSpotifyConnected) {
             _liveCurrentlyPlaying.value = null
@@ -546,6 +756,10 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
             _isRefreshingNowPlaying.value = false
             res.onSuccess { state ->
                 _liveCurrentlyPlaying.value = state
+                _liveTickOffsetMs.value = 0L
+                if (state != null && currentUserId.isNotBlank()) {
+                    firestoreRepo.upsertLivePlaybackState(currentUserId, state)
+                }
             }.onFailure { err ->
                 _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "Could not check Now Playing.", isError = true))
             }
@@ -566,44 +780,6 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun generateAiInsight(mode: AiInsightMode, customQuestion: String? = null) {
-        if (_aiInsightState.value.isLoading) return
-        val monthly = monthlyDashboard.value
-        val today = todayListening.value
-        val intel = discoverState.value.intelligence
-        if (monthly.totalPlayEvents == 0 && today.playCount == 0) {
-            _uiEvents.tryEmit(UiEvent.ShowMessage("Import listening history or enable Demo Mode first so AI can analyze real stats.", isError = true))
-            return
-        }
-        viewModelScope.launch {
-            _aiInsightState.update {
-                it.copy(
-                    isLoading = true,
-                    activeMode = mode,
-                    errorMessage = null
-                )
-            }
-            val result = openRouterAi.generateListeningInsight(
-                mode = mode,
-                monthly = monthly,
-                today = today,
-                intelligence = intel,
-                customQuestion = customQuestion
-            )
-            result.onSuccess { response ->
-                _aiInsightState.update {
-                    it.copy(isLoading = false, response = response, errorMessage = null)
-                }
-            }.onFailure { err ->
-                val msg = err.message ?: "AI insight request failed."
-                _aiInsightState.update {
-                    it.copy(isLoading = false, errorMessage = msg)
-                }
-                _uiEvents.tryEmit(UiEvent.ShowMessage(msg, isError = true))
-            }
-        }
-    }
-
     fun syncSpotifyNow() {
         if (_isSyncing.value) return
         viewModelScope.launch {
@@ -616,6 +792,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
                 if (preferences.value.isDemoMode) {
                     preferencesStore.setDemoMode(false)
                 }
+                pushRecentLocalEventsToCloud(limit = 200)
                 _uiEvents.tryEmit(UiEvent.ShowMessage(sync.note))
             }.onFailure { err ->
                 _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "Spotify sync failed.", isError = true))
@@ -627,7 +804,8 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             preferencesStore.disconnectSpotify()
             _lastSyncResult.value = null
-            _uiEvents.tryEmit(UiEvent.ShowMessage("Disconnected Spotify account. Local history remains intact."))
+            _liveCurrentlyPlaying.value = null
+            _uiEvents.tryEmit(UiEvent.ShowMessage("Disconnected Spotify account. Saved Firebase & local history remain intact."))
         }
     }
 
@@ -636,7 +814,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _lastImportSummary.value = null
-            val summary = importService.importUris(getApplication(), uris) { progress ->
+            val summary = importService.importUris(appContext, uris) { progress ->
                 _importProgress.value = progress
             }
             _importProgress.value = null
@@ -648,6 +826,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
                     _selectedYearMonth.value = latest
                     _selectedYear.value = latest.year
                 }
+                pushRecentLocalEventsToCloud(limit = 500)
             }
             val msg = buildString {
                 append("Imported ${summary.insertedCount} plays")
@@ -664,9 +843,9 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val realEvents = storageAdapter.getAllRealEventsSnapshot()
             val payload = ExportService.buildHistoryJson(realEvents)
-            val res = ExportService.writeTextToUri(getApplication(), uri, payload)
+            val res = ExportService.writeTextToUri(appContext, uri, payload)
             res.onSuccess {
-                _uiEvents.tryEmit(UiEvent.ShowMessage("Exported ${realEvents.size} local records to JSON."))
+                _uiEvents.tryEmit(UiEvent.ShowMessage("Exported ${realEvents.size} records to JSON."))
             }.onFailure { err ->
                 _uiEvents.tryEmit(UiEvent.ShowMessage(err.message ?: "JSON export failed.", isError = true))
             }
@@ -677,7 +856,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val events = if (preferences.value.isDemoMode) demoEvents else storageAdapter.getAllRealEventsSnapshot()
             val csv = ExportService.buildAnalyticsCsv(events, preferences.value.qualifiedPlayThresholdMs)
-            val res = ExportService.writeTextToUri(getApplication(), uri, csv)
+            val res = ExportService.writeTextToUri(appContext, uri, csv)
             res.onSuccess {
                 _uiEvents.tryEmit(UiEvent.ShowMessage("Exported REPLAY analytics summary to CSV."))
             }.onFailure { err ->
@@ -688,7 +867,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
 
     fun saveWrappedSlidePng(slide: WrappedSlide, periodLabel: String) {
         viewModelScope.launch {
-            val res = ExportService.saveWrappedSlideToGallery(getApplication(), slide, periodLabel)
+            val res = ExportService.saveWrappedSlideToGallery(appContext, slide, periodLabel)
             res.onSuccess { msg ->
                 _uiEvents.tryEmit(UiEvent.ShowMessage(msg))
             }.onFailure { err ->
@@ -699,7 +878,7 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
 
     fun shareWrappedSlidePng(slide: WrappedSlide, periodLabel: String) {
         viewModelScope.launch {
-            val res = ExportService.createShareableWrappedSlideUri(getApplication(), slide, periodLabel)
+            val res = ExportService.createShareableWrappedSlideUri(appContext, slide, periodLabel)
             res.onSuccess { uri ->
                 _uiEvents.tryEmit(UiEvent.ShareImageUri(uri, "REPLAY — $periodLabel (${slide.headline})"))
             }.onFailure { err ->
@@ -712,19 +891,30 @@ class ReplayViewModel(application: Application) : AndroidViewModel(application) 
     fun removeImportedData() {
         viewModelScope.launch {
             val removed = storageAdapter.removeImportedEvents()
+            if (currentUserId.isNotBlank()) {
+                firestoreRepo.clearCloudListeningEvents(currentUserId, EventSource.IMPORTED_HISTORY)
+            }
             _lastImportSummary.value = null
-            _uiEvents.tryEmit(UiEvent.ShowMessage("Removed $removed imported historical records."))
+            _uiEvents.tryEmit(UiEvent.ShowMessage("Removed $removed imported records from local & Firebase storage."))
         }
     }
 
     fun clearAllData() {
         viewModelScope.launch {
             val removed = storageAdapter.clearAllRealEvents()
+            if (currentUserId.isNotBlank()) {
+                firestoreRepo.clearCloudListeningEvents(currentUserId, null)
+            }
             preferencesStore.disconnectSpotify()
             preferencesStore.clearAllAppData()
             _lastImportSummary.value = null
             _lastSyncResult.value = null
-            _uiEvents.tryEmit(UiEvent.ShowMessage("Cleared $removed local listening records and reset settings."))
+            _liveCurrentlyPlaying.value = null
+            _uiEvents.tryEmit(UiEvent.ShowMessage("Cleared $removed listening records from local & Firebase storage."))
         }
+    }
+
+    companion object {
+        private const val TAG = "ReplayViewModel"
     }
 }

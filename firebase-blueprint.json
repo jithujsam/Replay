@@ -1,0 +1,227 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's REPLAY cloud profile, sync metadata, and listening preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in the greeting header."
+        },
+        "spotifyDisplayName": {
+          "type": "string",
+          "description": "Connected Spotify account display name."
+        },
+        "spotifyUserId": {
+          "type": "string",
+          "description": "Connected Spotify user identifier."
+        },
+        "qualifiedPlayThresholdMs": {
+          "type": "integer",
+          "description": "Minimum duration in milliseconds for a play to count as qualified (5000..180000)."
+        },
+        "lastSyncedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the last Spotify sync."
+        },
+        "totalSyncedEvents": {
+          "type": "integer",
+          "description": "Count of total synced listening records."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "qualifiedPlayThresholdMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ListeningEventDoc": {
+      "title": "ListeningEventDoc",
+      "description": "A single deduplicated Spotify listening record stored in the user's cloud archive.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "trackName": {
+          "type": "string",
+          "description": "Title of the track."
+        },
+        "artistName": {
+          "type": "string",
+          "description": "Primary artist name."
+        },
+        "albumName": {
+          "type": "string",
+          "description": "Album title."
+        },
+        "spotifyTrackUri": {
+          "type": "string",
+          "description": "Optional Spotify track URI."
+        },
+        "albumArtUrl": {
+          "type": "string",
+          "description": "Optional album cover URL."
+        },
+        "playedAtEpochMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when playback occurred."
+        },
+        "exactDurationMs": {
+          "type": "integer",
+          "description": "Exact milliseconds listened from Extended Streaming History."
+        },
+        "estimatedDurationMs": {
+          "type": "integer",
+          "description": "Track duration estimate in milliseconds from Spotify Web API."
+        },
+        "durationIsExact": {
+          "type": "boolean",
+          "description": "True when exactDurationMs represents verified ms_played."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["IMPORTED_HISTORY", "SPOTIFY_API"],
+          "description": "Origin of the listening record."
+        },
+        "skipped": {
+          "type": "boolean",
+          "description": "True when track was skipped."
+        },
+        "reasonStart": {
+          "type": "string",
+          "description": "Optional playback start reason."
+        },
+        "reasonEnd": {
+          "type": "string",
+          "description": "Optional playback end reason."
+        },
+        "dedupKey": {
+          "type": "string",
+          "description": "Deterministic deduplication key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when written (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "trackName",
+        "artistName",
+        "albumName",
+        "playedAtEpochMs",
+        "exactDurationMs",
+        "estimatedDurationMs",
+        "durationIsExact",
+        "source",
+        "skipped",
+        "dedupKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LivePlaybackState": {
+      "title": "LivePlaybackState",
+      "description": "Latest live Spotify Now Playing state synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "playing": {
+          "type": "boolean",
+          "description": "True while track is actively playing."
+        },
+        "trackName": {
+          "type": "string",
+          "description": "Currently playing track title."
+        },
+        "artistName": {
+          "type": "string",
+          "description": "Currently playing artist name."
+        },
+        "albumName": {
+          "type": "string",
+          "description": "Currently playing album name."
+        },
+        "albumArtUrl": {
+          "type": "string",
+          "description": "Optional album cover URL."
+        },
+        "spotifyTrackUri": {
+          "type": "string",
+          "description": "Optional Spotify track URI."
+        },
+        "progressMs": {
+          "type": "integer",
+          "description": "Current playback progress in milliseconds."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Track duration in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "playing",
+        "trackName",
+        "artistName",
+        "albumName",
+        "progressMs",
+        "durationMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user REPLAY cloud profile and preferences."
+    },
+    "/users/{userId}/listening_events/{eventId}": {
+      "schema": { "$ref": "#/entities/ListeningEventDoc" },
+      "description": "Per-user deduplicated Spotify listening records synced to cloud."
+    },
+    "/users/{userId}/live_state/{stateId}": {
+      "schema": { "$ref": "#/entities/LivePlaybackState" },
+      "description": "Per-user live Now Playing playback snapshot."
+    }
+  }
+}

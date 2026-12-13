@@ -1,12 +1,13 @@
 package com.example
 
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,14 +44,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -58,6 +65,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.cloud.ReplayFirestoreRepository
+import com.example.data.cloud.authStateFlow
+import com.example.data.cloud.signOutFromFirebase
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
@@ -65,11 +76,21 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SongDetailScreen
 import com.example.ui.screens.WrappedScreen
-import com.example.ui.theme.ElectricMint
+import com.example.ui.theme.IndigoPrimary
+import com.example.ui.theme.LavenderTint
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.PureSurface
 import com.example.ui.theme.ReplayTheme
 import com.example.viewmodel.ReplayViewModel
 import com.example.viewmodel.UiEvent
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 object ReplayRoutes {
     const val HOME = "home"
@@ -99,16 +120,23 @@ private val primaryDestinations = listOf(
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: ReplayViewModel by viewModels()
+    private val _pendingSpotifyAuthUri = MutableStateFlow<Uri?>(null)
+    private val pendingSpotifyAuthUri: StateFlow<Uri?> = _pendingSpotifyAuthUri.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        )
         handleIncomingAuthIntent(intent)
 
         setContent {
             ReplayTheme {
-                ReplayAppRoot(viewModel = viewModel)
+                ReplayAuthGateRoot(
+                    pendingSpotifyAuthUri = pendingSpotifyAuthUri,
+                    onConsumeSpotifyAuthUri = { _pendingSpotifyAuthUri.value = null }
+                )
             }
         }
     }
@@ -123,13 +151,75 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data ?: return
         val hasOAuthParam = data.getQueryParameter("code") != null || data.getQueryParameter("error") != null
         if (hasOAuthParam) {
-            viewModel.handleSpotifyAuthRedirect(data)
+            _pendingSpotifyAuthUri.value = data
         }
     }
 }
 
 @Composable
-fun ReplayAppRoot(viewModel: ReplayViewModel) {
+private fun ReplayAuthGateRoot(
+    pendingSpotifyAuthUri: StateFlow<Uri?>,
+    onConsumeSpotifyAuthUri: () -> Unit
+) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val authFlow = remember { Firebase.auth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { /* Reactive authStateFlow transitions automatically */ })
+    } else {
+        val uid = user.uid
+        val displayName = user.displayName?.takeIf { it.isNotBlank() }
+            ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "Listener"
+
+        key(uid) {
+            val viewModel: ReplayViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val dbId = appContext.getString(R.string.firestore_database_id)
+                        val firestore = FirebaseFirestore.getInstance(dbId)
+                        ReplayViewModel(
+                            appContext = appContext,
+                            firestoreRepo = ReplayFirestoreRepository(firestore),
+                            currentUserId = uid,
+                            userDisplayName = displayName
+                        )
+                    }
+                }
+            )
+
+            val pendingUri by pendingSpotifyAuthUri.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingUri) {
+                val uri = pendingUri ?: return@LaunchedEffect
+                onConsumeSpotifyAuthUri()
+                viewModel.handleSpotifyAuthRedirect(uri)
+            }
+
+            ReplayAppRoot(
+                viewModel = viewModel,
+                onSignOut = {
+                    signOutFromFirebase(
+                        credentialManager = credentialManager,
+                        scope = coroutineScope
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun ReplayAppRoot(
+    viewModel: ReplayViewModel,
+    onSignOut: () -> Unit
+) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -198,7 +288,7 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
     val isRefreshingNowPlaying by viewModel.isRefreshingNowPlaying.collectAsStateWithLifecycle()
     val historicalTopSnapshot by viewModel.historicalTopSnapshot.collectAsStateWithLifecycle()
     val isLoadingHistoricalTop by viewModel.isLoadingHistoricalTop.collectAsStateWithLifecycle()
-    val aiInsightState by viewModel.aiInsightState.collectAsStateWithLifecycle()
+    val cloudSyncStatus by viewModel.cloudSyncStatus.collectAsStateWithLifecycle()
     val discoverState by viewModel.discoverState.collectAsStateWithLifecycle()
     val historyState by viewModel.historyState.collectAsStateWithLifecycle()
     val monthlyWrapped by viewModel.monthlyWrapped.collectAsStateWithLifecycle()
@@ -240,8 +330,8 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
             bottomBar = {
                 if (!useNavRail && currentRoute in primaryDestinations.map { it.route }) {
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp
+                        containerColor = PureSurface,
+                        tonalElevation = 2.dp
                     ) {
                         primaryDestinations.forEach { dest ->
                             val selected = currentRoute == dest.route
@@ -261,11 +351,11 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.background,
-                                    selectedTextColor = ElectricMint,
-                                    indicatorColor = ElectricMint,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    selectedIconColor = IndigoPrimary,
+                                    selectedTextColor = IndigoPrimary,
+                                    indicatorColor = LavenderTint,
+                                    unselectedIconColor = MutedSlate,
+                                    unselectedTextColor = MutedSlate
                                 ),
                                 modifier = Modifier.testTag("nav_${dest.route}")
                             )
@@ -281,7 +371,7 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
             ) {
                 if (useNavRail) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = PureSurface,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         primaryDestinations.forEach { dest ->
@@ -297,11 +387,11 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
                                 },
                                 label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.background,
-                                    selectedTextColor = ElectricMint,
-                                    indicatorColor = ElectricMint,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    selectedIconColor = IndigoPrimary,
+                                    selectedTextColor = IndigoPrimary,
+                                    indicatorColor = LavenderTint,
+                                    unselectedIconColor = MutedSlate,
+                                    unselectedTextColor = MutedSlate
                                 ),
                                 modifier = Modifier.testTag("rail_${dest.route}")
                             )
@@ -322,19 +412,18 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
                     ) {
                         composable(ReplayRoutes.HOME) {
                             HomeScreen(
+                                userDisplayName = viewModel.userDisplayName,
                                 stats = monthlyDashboard,
                                 today = todayListening,
                                 currentlyPlaying = currentlyPlaying,
                                 isRefreshingNowPlaying = isRefreshingNowPlaying,
-                                aiInsightState = aiInsightState,
+                                cloudSyncStatus = cloudSyncStatus,
                                 preferences = preferences,
                                 isSyncing = isSyncing,
                                 onPreviousMonth = viewModel::previousMonth,
                                 onNextMonth = viewModel::nextMonth,
                                 onSyncSpotify = viewModel::syncSpotifyNow,
                                 onRefreshNowPlaying = viewModel::refreshCurrentlyPlaying,
-                                onGenerateAiInsight = { mode -> viewModel.generateAiInsight(mode) },
-                                onAskAiQuestion = { q -> viewModel.generateAiInsight(com.example.services.AiInsightMode.LINER_NOTES, q) },
                                 onSongClick = { trackKey ->
                                     navController.navigate(ReplayRoutes.songDetail(trackKey))
                                 },
@@ -351,12 +440,9 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
                                 preferences = preferences,
                                 historicalTopSnapshot = historicalTopSnapshot,
                                 isLoadingHistoricalTop = isLoadingHistoricalTop,
-                                aiInsightState = aiInsightState,
                                 onPreviousMonth = viewModel::previousMonth,
                                 onNextMonth = viewModel::nextMonth,
                                 onFetchSpotifyHistoricalTop = viewModel::fetchSpotifyHistoricalTop,
-                                onGenerateAiInsight = { mode -> viewModel.generateAiInsight(mode) },
-                                onAskAiQuestion = { q -> viewModel.generateAiInsight(com.example.services.AiInsightMode.LINER_NOTES, q) },
                                 onSongClick = { trackKey ->
                                     navController.navigate(ReplayRoutes.songDetail(trackKey))
                                 },
@@ -407,6 +493,8 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
 
                         composable(ReplayRoutes.SETTINGS) {
                             SettingsScreen(
+                                userDisplayName = viewModel.userDisplayName,
+                                cloudSyncStatus = cloudSyncStatus,
                                 preferences = preferences,
                                 realEventsCount = realEventsCount,
                                 activeSourceSummary = activeSourceSummary,
@@ -414,6 +502,8 @@ fun ReplayAppRoot(viewModel: ReplayViewModel) {
                                 lastSyncResult = lastSyncResult,
                                 importProgress = importProgress,
                                 lastImportSummary = lastImportSummary,
+                                onBackupToCloud = viewModel::backupAllToCloud,
+                                onSignOut = onSignOut,
                                 onConnectSpotify = viewModel::startSpotifyConnect,
                                 onSaveSpotifyConfig = viewModel::saveSpotifyConfig,
                                 onSyncSpotify = viewModel::syncSpotifyNow,
